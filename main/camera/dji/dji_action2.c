@@ -10,15 +10,14 @@
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
-#include "nvs.h"
 
 #include "ble.h"
 #include "connect_logic.h"
 #endif
 
+#include "../camera_profile.h"
+
 #define NVS_NAMESPACE "camlink"
-#define MAC_KEY "a2_mac"
-#define ADDRESS_TYPE_KEY "a2_type"
 #define DUML_MAX_FRAME_LENGTH 64
 
 static const char *TAG = "DJI_ACTION2";
@@ -64,7 +63,7 @@ static dji_action2_disconnect_callback_t s_disconnect_callback;
 
 static duml_rx_t s_rx;
 static TickType_t s_rx_tick;
-static void handle_frame(const uint8_t *data, size_t length);
+static void handle_frame(duml_frame_t frame);
 static void notification_handler(const uint8_t *data, size_t length)
 {
     TickType_t now = xTaskGetTickCount();
@@ -80,9 +79,7 @@ static esp_err_t send_duml_with_sequence(uint8_t receiver, uint16_t sequence,
     uint8_t frame[DUML_MAX_FRAME_LENGTH];
     size_t length = duml_build(frame, sizeof(frame), s_sender, receiver, sequence,
                                flags, command_set, command_id, payload, payload_length);
-    if (length == 0) {
-        return ESP_ERR_INVALID_SIZE;
-    }
+    if (!length) return ESP_ERR_INVALID_SIZE;
     return ble_write_without_response(s_ble_profile.conn_id, s_ble_profile.write_char_handle,
                                       frame, length);
 }
@@ -154,14 +151,7 @@ static void remember_profile(void)
         ESP_LOGW(TAG, "Could not open Action 2 profile storage");
         return;
     }
-    uint8_t target[7];
-    memcpy(target, s_mac, 6);
-    target[6] = s_address_type;
-    esp_err_t result = nvs_set_blob(handle, "a2_target", target, sizeof(target));
-    if (result == ESP_OK) {
-        result = nvs_commit(handle);
-    }
-    nvs_close(handle);
+    esp_err_t result = camera_profile_save_and_close(handle, "a2_target", s_mac, s_address_type);
     s_profile_save_error = result != ESP_OK;
     if (result != ESP_OK) {
         ESP_LOGW(TAG, "Could not save Action 2 profile: %s", esp_err_to_name(result));
@@ -335,18 +325,13 @@ static void disconnect_handler(void)
     }
 }
 
-static void handle_frame(const uint8_t *data, size_t length)
+static void handle_frame(duml_frame_t frame)
 {
-    duml_frame_t frame;
-    if (!duml_parse(data, length, &frame)) {
-        if (length > 0 && data[0] == 0x55) {
-            ESP_LOGW(TAG, "Ignored invalid DUML frame len=%u", (unsigned)length);
-        }
-        return;
-    }
-
-    if (frame.flags == 0xc0 && frame.command_set == 0x07 && frame.command_id == 0x19 &&
-        data[4] == 0x07 && data[5] == 0x02 && s_identity_probe_waiting) {
+    const uint16_t cmd = duml_command(frame);
+    const bool reply = frame.flags == 0xc0;
+    const bool camera_reply = reply && frame.sender == 1 && frame.receiver == s_sender;
+    if (reply && cmd == 0x0719 &&
+        frame.sender == 0x07 && frame.receiver == 0x02 && s_identity_probe_waiting) {
         ESP_LOGI(TAG, "07/19 identity probe reply len=%u",
                  (unsigned)frame.payload_length);
         ESP_LOG_BUFFER_HEX_LEVEL(TAG, frame.payload, frame.payload_length, ESP_LOG_INFO);
@@ -357,24 +342,22 @@ static void handle_frame(const uint8_t *data, size_t length)
             ESP_LOGI(TAG, "Experimental remote sender selected: 0x53");
         }
         s_identity_probe_received = true;
-    } else if (frame.flags == 0xc0 && frame.command_set == 0x0d && frame.command_id == 0x02 &&
-               data[4] == 0x05 && data[5] == s_sender) {
+    } else if (reply && cmd == 0x0d02 &&
+               frame.sender == 0x05 && frame.receiver == s_sender) {
         uint32_t now = now_ms();
         portENTER_CRITICAL(&s_status_mux);
         action2_read_battery(&s_info, frame.payload, frame.payload_length, now);
         portEXIT_CRITICAL(&s_status_mux);
-    } else if (frame.flags == 0xc0 && frame.command_set == 2 && data[4] == 1 && data[5] == s_sender &&
+    } else if (camera_reply && frame.command_set == 2 &&
                (frame.command_id == A2_MODE || frame.command_id == A2_FORMAT || frame.command_id == A2_SPACE)) {
         read_info(&frame);
-    } else if (frame.flags == 0xc0 && frame.command_set == 0x00 && frame.command_id == 0x00 &&
-        frame.payload_length >= 1 && data[4] == 0x28 && data[5] == s_sender) {
+    } else if (reply && cmd == 0x0000 &&
+               frame.payload_length >= 1 && frame.sender == 0x28 && frame.receiver == s_sender) {
         ++s_official_heartbeat_replies;
         if (s_official_heartbeat_replies == 1 || frame.payload[0] != 0) {
             ESP_LOGI(TAG, "Official heartbeat probe reply: result=0x%02x", frame.payload[0]);
         }
-    } else if (frame.flags == 0xc0 && frame.command_set == 0x02 && frame.command_id == 0x70 &&
-               frame.payload_length >= 6 && frame.payload[0] == 0 &&
-               data[4] == 0x01 && data[5] == s_sender) {
+    } else if (camera_reply && cmd == 0x0270 && frame.payload_length >= 6 && frame.payload[0] == 0) {
         bool known = record_status_known(frame.payload[1]);
         if (known) {
             s_saving = frame.payload[1] == 0xc1;
@@ -395,20 +378,18 @@ static void handle_frame(const uint8_t *data, size_t length)
                      frame.payload[1], frame.payload[2], frame.payload[3],
                      frame.payload[4], frame.payload[5]);
         }
-    } else if (frame.flags == 0x40 && frame.command_set == 0x07 && frame.command_id == 0x46 &&
-        frame.payload_length >= 1 && frame.payload[0] == 0x01) {
+    } else if (frame.flags == 0x40 && cmd == 0x0746 &&
+               frame.payload_length >= 1 && frame.payload[0] == 0x01) {
         send_duml_with_sequence(0x07, frame.sequence, 0xc0, 0x07, 0x46,
                                 frame.payload, 1);
         ESP_LOGI(TAG, "Pairing approved and acknowledged");
         pair_complete();
-    } else if (frame.flags == 0xc0 && frame.command_set == 0x07 && frame.command_id == 0x45 &&
+    } else if (reply && cmd == 0x0745 &&
                frame.payload_length >= 2 && frame.payload[1] == 0x01) {
         ESP_LOGI(TAG, "Previously paired session accepted");
         pair_complete();
-    } else if (frame.flags == 0xc0 && frame.command_set == 0x02 && frame.command_id == 0x02 &&
-               frame.payload_length >= 1 && s_record_pending &&
-               frame.sequence == s_record_command_sequence &&
-               data[4] == 0x01 && data[5] == s_sender) {
+    } else if (camera_reply && cmd == 0x0202 && frame.payload_length &&
+               s_record_pending && frame.sequence == s_record_command_sequence) {
         s_last_result = frame.payload[0];
         /* ACK confirms the command, not the recording state. 02/70 supplies that. */
         if (frame.payload[0] == 0x00) s_record_state_received = false;
@@ -431,29 +412,8 @@ void dji_action2_init(dji_action2_disconnect_callback_t disconnect_callback)
 
 void dji_action2_load_profile(void)
 {
-    nvs_handle_t handle;
-    size_t mac_size = sizeof(s_mac);
-    uint8_t address_type = 0;
-
     s_remembered = false;
-    if (nvs_open(NVS_NAMESPACE, NVS_READONLY, &handle) != ESP_OK) {
-        return;
-    }
-    uint8_t target[7];
-    size_t size = sizeof(target);
-    bool found = nvs_get_blob(handle, "a2_target", target, &size) == ESP_OK &&
-                 size == sizeof(target) && target[6] <= BLE_ADDR_TYPE_RANDOM;
-    if (found) {
-        memcpy(s_mac, target, 6);
-        address_type = target[6];
-    } else {
-        found = nvs_get_blob(handle, MAC_KEY, s_mac, &mac_size) == ESP_OK && mac_size == sizeof(s_mac) &&
-                nvs_get_u8(handle, ADDRESS_TYPE_KEY, &address_type) == ESP_OK;
-    }
-    nvs_close(handle);
-
-    if (found) {
-        s_address_type = address_type;
+    if (camera_profile_load(NVS_NAMESPACE, "a2_target", "a2_mac", "a2_type", s_mac, &s_address_type)) {
         s_remembered = true;
         ble_set_reconnect_target(s_mac, s_address_type);
         ESP_LOGI(TAG, "Remembered %02X:%02X:%02X:%02X:%02X:%02X type=%u",
@@ -463,15 +423,9 @@ void dji_action2_load_profile(void)
 
 bool dji_action2_get_profile(uint8_t address[ESP_BD_ADDR_LEN], uint8_t *address_type)
 {
-    if (!s_remembered) {
-        return false;
-    }
-    if (address != NULL) {
-        memcpy(address, s_mac, sizeof(s_mac));
-    }
-    if (address_type != NULL) {
-        *address_type = s_address_type;
-    }
+    if (!s_remembered) return false;
+    if (address) memcpy(address, s_mac, sizeof(s_mac));
+    if (address_type) *address_type = s_address_type;
     return true;
 }
 
@@ -676,9 +630,7 @@ bool dji_action2_is_ready(void)
 
 void dji_action2_get_state(dji_action2_state_t *state)
 {
-    if (state == NULL) {
-        return;
-    }
+    if (!state) return;
     ble_diagnostics_t diagnostics;
     ble_get_diagnostics(&diagnostics);
     *state = (dji_action2_state_t) {

@@ -422,12 +422,10 @@ static bool board_uart_pin_safe(int pin)
 #elif CONFIG_IDF_TARGET_ESP32C3
     if (pin == CONFIG_BF_CAM_LED_GPIO) return false;
     /* C3-Zero: avoid straps 2/8/9, RGB 10, flash 12..17, USB 18/19, unexposed 11. */
-    return pin == 0 || pin == 1 || pin == 3 || pin == 4 || pin == 5 || pin == 6 ||
-        pin == 7 || pin == 20 || pin == 21;
+    return pin == 0 || pin == 1 || (pin >= 3 && pin <= 7) || pin == 20 || pin == 21;
 #else
     /* Exclude LCD, SD, RGB LED, BOOT, USB and strap pins on Waveshare C6 LCD 1.47. */
-    return pin == 0 || pin == 1 || pin == 2 || pin == 3 || pin == 10 || pin == 11 ||
-        pin == 16 || pin == 17 || pin == 18 || pin == 19 || pin == 20;
+    return (pin >= 0 && pin <= 3) || pin == 10 || pin == 11 || (pin >= 16 && pin <= 20);
 #endif
 }
 

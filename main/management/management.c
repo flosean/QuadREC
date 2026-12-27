@@ -356,6 +356,22 @@ static esp_err_t stop_load(bool *pending, uint8_t *remaining)
      * Keep its warning until a subsequent save succeeds (or a fresh boot). */
     return ESP_OK;
 }
+
+static esp_err_t commit_and_close(nvs_handle_t handle, esp_err_t result)
+{
+    if (result == ESP_OK) result = nvs_commit(handle);
+    nvs_close(handle);
+    return result;
+}
+
+static esp_err_t save_u64(const char *key, uint64_t value)
+{
+    nvs_handle_t handle;
+    esp_err_t err = nvs_open("rotorrec", NVS_READWRITE, &handle);
+    if (err != ESP_OK) return err;
+    return commit_and_close(handle, nvs_set_u64(handle, key, value));
+}
+
 static esp_err_t stop_save(bool pending, uint8_t remaining)
 {
     if (s_storage != ESP_OK) return stop_result(s_storage);
@@ -363,12 +379,7 @@ static esp_err_t stop_save(bool pending, uint8_t remaining)
     uint64_t raw = pending ? ((uint64_t)rr_control_encode(&s_settings) << 32) |
         0x01000000U | ((uint32_t)s_camera << 16) | remaining : 0;
     if (s_stop_loaded && s_stop_saved == raw && s_stop_storage == ESP_OK) return ESP_OK;
-    nvs_handle_t handle;
-    esp_err_t err = nvs_open("rotorrec", NVS_READWRITE, &handle);
-    if (err != ESP_OK) return stop_result(err);
-    err = nvs_set_u64(handle, "stop_v1", raw);
-    if (err == ESP_OK) err = nvs_commit(handle);
-    nvs_close(handle);
+    esp_err_t err = save_u64("stop_v1", raw);
     if (err == ESP_OK) { s_stop_saved = raw; s_stop_loaded = true; }
     return stop_result(err);
 }
@@ -430,14 +441,9 @@ static esp_err_t save_settings(rr_settings_t candidate)
     /* Preserve ownership across repeated saves before a restart. */
     candidate.owns_extra_lines |= s_saved_settings.owns_extra_lines;
     if (!rr_settings_valid(&candidate)) return ESP_ERR_INVALID_ARG;
-    nvs_handle_t handle;
-    esp_err_t err = nvs_open("rotorrec", NVS_READWRITE, &handle);
-    if (err != ESP_OK) return err;
     /* One NVS value prevents a power cut from mixing layout and control versions. */
     uint64_t combined = rr_settings_encode(&candidate) | ((uint64_t)rr_control_encode(&candidate) << 32);
-    err = nvs_set_u64(handle, "settings_v2", combined);
-    if (err == ESP_OK) err = nvs_commit(handle);
-    nvs_close(handle);
+    esp_err_t err = save_u64("settings_v2", combined);
     if (err == ESP_OK) s_saved_settings = candidate;
     return err;
 }
@@ -526,6 +532,11 @@ static const char *json_number(char text[21], bool valid, int64_t value)
     snprintf(text, 21, "%lld", (long long)value);
     return text;
 }
+static const char *json_age(char text[21], int64_t now, int64_t timestamp)
+{
+    return json_number(text, timestamp != 0, (now - timestamp) / 1000000);
+}
+
 static void json_label(char out[41], const char *input)
 {
     unsigned n = 0;
@@ -575,13 +586,13 @@ static esp_err_t telemetry(void)
         "\"camera_age_s\":%s,\"osd\":\"%s\",\"ack_age_s\":%s,\"issue\":\"%s\",\"issue_age_s\":%s,\"issue_warning\":\"%s\"}}",
         (unsigned)(valid && camera_storage_warnings(state.protocol, v)),
         uart_tx, uart_rx, (unsigned)uart_swapped, (unsigned)uart_msp,
-        history.input ? history.input : "", json_number(numbers[0], history.fc, (now - history.fc) / 1000000),
+        history.input ? history.input : "", json_age(numbers[0], now, history.fc),
         history.fc ? history.armed : -1, history.fc ? history.user : -1,
-        history.request ? history.target : -1, json_number(numbers[1], history.request, (now - history.request) / 1000000),
+        history.request ? history.target : -1, json_age(numbers[1], now, history.request),
         history.pending ? history.pending : "none", history.camera_state ? history.camera_state : "",
-        json_number(numbers[2], history.camera, (now - history.camera) / 1000000), history.osd ? history.osd : "",
-        json_number(numbers[3], history.ack, (now - history.ack) / 1000000), history.last_issue ? history.last_issue : "",
-        json_number(numbers[4], history.issue, (now - history.issue) / 1000000),
+        json_age(numbers[2], now, history.camera), history.osd ? history.osd : "",
+        json_age(numbers[3], now, history.ack), history.last_issue ? history.last_issue : "",
+        json_age(numbers[4], now, history.issue),
         camera_warning_message(history.issue_warnings));
     return extra > 0 ? json_reply(n + extra) : ESP_ERR_INVALID_SIZE;
 }
@@ -612,11 +623,11 @@ static esp_err_t diagnostics(void)
         "\"blocked\":\"%s\",\"blocked_age_s\":%s,\"rec_age_s\":%s,\"retry_age_s\":%s,"
         "\"uart_direction\":%u,\"saved_uart_direction\":%u,"
         "\"wake_broadcasts\":%u,\"wake_result\":\"%s\",\"status_recovery\":\"%s\"%s}",
-        wait, json_number(age[0], history.sample, (now-history.sample)/1000000),
-        history.stop_result ? history.stop_result : "", json_number(age[1], history.stop, (now-history.stop)/1000000),
-        history.last_block ? history.last_block : "", json_number(age[2], history.blocked, (now-history.blocked)/1000000),
-        json_number(age[3], history.confirmed, (now-history.confirmed)/1000000),
-        json_number(age[4], history.retry, (now-history.retry)/1000000),
+        wait, json_age(age[0], now, history.sample),
+        history.stop_result ? history.stop_result : "", json_age(age[1], now, history.stop),
+        history.last_block ? history.last_block : "", json_age(age[2], now, history.blocked),
+        json_age(age[3], now, history.confirmed),
+        json_age(age[4], now, history.retry),
         (unsigned)s_uart_direction, (unsigned)s_saved_uart_direction,
         dji_wake_broadcast_count(), camera_controller_wake_status(), camera_controller_recovery_status(), nano);
     return json_reply(n);
@@ -686,21 +697,19 @@ static esp_err_t end_update(void)
 }
 static esp_err_t execute(const rr_packet_t *p)
 {
-    if (rr_reset_pending() && p->command != RR_HELLO && p->command != RR_INFO && p->command != RR_DIAGNOSTICS &&
-        p->command != RR_TELEMETRY && p->command != RR_OSD_LAYOUT &&
-        p->command != RR_REBOOT && p->command != RR_EXIT && p->command != RR_RESET) return ESP_ERR_INVALID_STATE;
-    if (s_updating && p->command != RR_DATA && p->command != RR_END && p->command != RR_DIAGNOSTICS &&
-        p->command != RR_ABORT && p->command != RR_INFO && p->command != RR_TELEMETRY &&
-        p->command != RR_OSD_LAYOUT) return ESP_ERR_INVALID_STATE;
-    if (p->command != RR_SET_CAMERA && p->command != RR_SET_SETTINGS &&
-        p->command != RR_SET_OSD_LAYOUT && p->command != RR_RESET && p->command != RR_BEGIN && p->command != RR_DATA &&
-        p->command != RR_CHOOSE && p->command != RR_DJI_WAKE && p->command != RR_SET_UART_DIRECTION && p->length)
-        return ESP_ERR_INVALID_SIZE;
-    if (picker_busy() && p->command != RR_HELLO && p->command != RR_INFO && p->command != RR_DIAGNOSTICS &&
-        p->command != RR_TELEMETRY && p->command != RR_OSD_LAYOUT && p->command != RR_EXIT &&
-        p->command != RR_NEARBY && p->command != RR_CHOOSE && p->command != RR_CANCEL_SCAN &&
-        p->command != RR_SCAN) return ESP_ERR_INVALID_STATE;
-    switch (p->command) {
+    uint8_t cmd = p->command;
+    bool query = cmd == RR_INFO || cmd == RR_DIAGNOSTICS || cmd == RR_TELEMETRY || cmd == RR_OSD_LAYOUT;
+    bool session = cmd == RR_HELLO || cmd == RR_EXIT;
+    if (rr_reset_pending() && !query && !session && cmd != RR_REBOOT && cmd != RR_RESET)
+        return ESP_ERR_INVALID_STATE;
+    if (s_updating && !query && cmd != RR_DATA && cmd != RR_END && cmd != RR_ABORT)
+        return ESP_ERR_INVALID_STATE;
+    if (p->length && cmd != RR_SET_CAMERA && cmd != RR_SET_SETTINGS && cmd != RR_SET_OSD_LAYOUT &&
+        cmd != RR_RESET && cmd != RR_BEGIN && cmd != RR_DATA && cmd != RR_CHOOSE &&
+        cmd != RR_DJI_WAKE && cmd != RR_SET_UART_DIRECTION) return ESP_ERR_INVALID_SIZE;
+    if (picker_busy() && !query && !session && cmd != RR_NEARBY && cmd != RR_CHOOSE &&
+        cmd != RR_CANCEL_SCAN && cmd != RR_SCAN) return ESP_ERR_INVALID_STATE;
+    switch (cmd) {
     case RR_HELLO: case RR_INFO: return info();
     case RR_DJI_WAKE: {
         if (p->length != 8) return ESP_ERR_INVALID_SIZE;
@@ -723,9 +732,7 @@ static esp_err_t execute(const rr_packet_t *p)
         nvs_handle_t h;
         esp_err_t err = nvs_open("rotorrec", NVS_READWRITE, &h);
         if (err != ESP_OK) return err;
-        err = nvs_set_u32(h, "uart_dir", p->payload[0]);
-        if (err == ESP_OK) err = nvs_commit(h);
-        nvs_close(h);
+        err = commit_and_close(h, nvs_set_u32(h, "uart_dir", p->payload[0]));
         if (err == ESP_OK) s_saved_uart_direction = p->payload[0];
         return err;
     }
@@ -764,9 +771,7 @@ static esp_err_t execute(const rr_packet_t *p)
         nvs_handle_t handle;
         esp_err_t err = nvs_open("rotorrec", NVS_READWRITE, &handle);
         if (err != ESP_OK) return err;
-        err = nvs_set_blob(handle, "osd_v1", &candidate, sizeof(candidate));
-        if (err == ESP_OK) err = nvs_commit(handle);
-        nvs_close(handle);
+        err = commit_and_close(handle, nvs_set_blob(handle, "osd_v1", &candidate, sizeof(candidate)));
         if (err == ESP_OK) s_saved_layout = candidate;
         return err;
     }
@@ -782,8 +787,7 @@ static esp_err_t execute(const rr_packet_t *p)
              * so a restart with the same model must retain its pending stop. */
             err = nvs_set_u32(handle, "camera_v1", p->payload[0]);
             if (err == ESP_OK && clear_stop) err = nvs_set_u64(handle, "stop_v1", 0);
-            if (err == ESP_OK) err = nvs_commit(handle);
-            nvs_close(handle);
+            err = commit_and_close(handle, err);
             if (clear_stop) {
                 s_stop_loaded = err == ESP_OK;
                 if (s_stop_loaded) { s_stop_saved = 0; stop_result(ESP_OK); }

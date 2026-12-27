@@ -1,6 +1,25 @@
 # QuadREC verification status
 
-Updated 2026-12-26. [QuadREC 1.5.2](https://github.com/flosean/QuadREC/releases/tag/v1.5.2) is a software-tested release. Hardware verification is incomplete.
+Updated 2026-12-27. [QuadREC 1.5.3](https://github.com/flosean/QuadREC/releases/tag/v1.5.3) has passed software tests. Hardware verification is incomplete.
+
+## 2026-12-27 Release 1.5.3
+
+This maintenance release simplifies BLE operations, camera packet handling, the C6 LCD driver and configuration tools. It preserves the existing board identities and pairing data formats, including the older separate address and address-type keys.
+
+- All 21 native test programs, 46 Python manager tests and the desktop GUI test passed. Checks include interrupted updates, recording state recovery, pairing, UART routing and OSD rendering.
+- Chrome and Edge each passed 120 offline configurator checks and 29 checks for each Betaflight API version (1.47, 1.48 and 1.49).
+- A mocked C6 panel produced identical command, delay and drawing traces before and after the driver changes, including all four rotations. A separate comparison of 12,000 simulated device states produced identical desktop manager status text.
+
+Clean ESP-IDF v5.5.5 builds produced the two public images below. Their board configurations, partition tables and flash arguments matched 1.5.2. The Mini R1 and R4 builds passed local checks. For each public board, the USB package contained the same application as the update ZIP. The 1.5.0, 1.5.1 and 1.5.2 web and Python tools completed simulated transfers through the reboot request. All 82 Node tests passed against local sites built with each of the 1.5.2 and 1.5.3 asset sets.
+
+| Board | Application bytes | Application SHA-256 |
+| --- | ---: | --- |
+| C3-Zero | 1,659,728 | `cf23fff8be2577036173a2067e2e57b59c913addc5b6679becb26829565bbcca` |
+| C6-LCD | 2,128,880 | `2825f037739a95819d4bbf8f502d2de5c5222bd650c7f8c79af300c681631a5b` |
+
+For the ZIP files, use the [release checksums](https://github.com/flosean/QuadREC/releases/download/v1.5.3/SHA256SUMS.txt).
+
+Physical checks remain open for this build. Verify pairing, recording and playback, UART and OSD behavior, Wi-Fi maintenance and the C6 screen on the bench before flying.
 
 ## 2026-12-26 Release 1.5.2
 

@@ -9,10 +9,16 @@ static const uint8_t captured[] = {
     0x20, 0x02, 0x70, 0x01, 0x02, 0xb1,
 };
 static unsigned received;
-static void capture(const uint8_t *data, size_t length)
+static void capture(duml_frame_t frame)
 {
-    duml_frame_t frame;
-    assert(duml_parse(data, length, &frame));
+    if (frame.sender == 0x53) {
+        assert(frame.receiver == 1 && frame.sequence == 0x0400 && frame.flags == 0x20);
+        assert(frame.command_set == 2 && frame.command_id == 0x70);
+        assert(frame.payload_length == 1 && frame.payload[0] == 1);
+    } else {
+        assert(frame.sender == 2 && frame.receiver == 7 && frame.sequence == 0xffff);
+        assert(frame.payload_length == 1010 && frame.payload[1009] == 0);
+    }
     ++received;
 }
 
@@ -72,6 +78,15 @@ int main(void)
     received = 0;
     for (size_t i = 0; i < sizeof(buffer); ++i) duml_rx_feed(&rx, buffer + i, 1, capture);
     assert(received == 1 && rx.used == 0);
+    /* A damaged frame can enclose a valid packet plus a partial next header. */
+    memcpy(buffer + 11, captured, sizeof(captured));
+    buffer[sizeof(buffer) - 3] = 0;
+    memcpy(buffer + sizeof(buffer) - 2, captured, 2);
+    received = 0;
+    duml_rx_feed(&rx, buffer, sizeof(buffer), capture);
+    assert(received == 1 && rx.used == 2);
+    duml_rx_feed(&rx, captured + 2, sizeof(captured) - 2, capture);
+    assert(received == 2 && rx.used == 0);
     assert(!duml_build(buffer, sizeof(buffer), 2, 7, 0, 0, 7, 0x45, payload, SIZE_MAX));
     assert(!duml_build(buffer, 13, 2, 7, 0, 0, 7, 0x45, payload, 1));
     puts("Action 2 captured wire bytes, DUML fragmentation, concatenation, CRC recovery and bounds passed.");

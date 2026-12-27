@@ -13,7 +13,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
 #include "freertos/task.h"
-#include "nvs.h"
+#include "../camera_profile.h"
 #include "nvs_flash.h"
 
 static const char *TAG = "GOPRO";
@@ -259,33 +259,15 @@ static bool keepalive(void)
 
 static void load_profile(void)
 {
-    nvs_handle_t nvs;
     s_remembered = false;
-    size_t size = sizeof(s_address);
-    if (nvs_open("gopro", NVS_READONLY, &nvs) != ESP_OK) return;
-    uint8_t target[7];
-    size_t n = sizeof(target);
-    if (nvs_get_blob(nvs, "target", target, &n) == ESP_OK && n == sizeof(target) && target[6] <= 1) {
-        memcpy(s_address, target, 6);
-        s_address_type = target[6];
-        s_remembered = true;
-    } else {
-        s_remembered = nvs_get_blob(nvs, "address", s_address, &size) == ESP_OK &&
-            size == sizeof(s_address) && nvs_get_u8(nvs, "type", &s_address_type) == ESP_OK;
-    }
-    nvs_close(nvs);
+    s_remembered = camera_profile_load("gopro", "target", "address", "type", s_address, &s_address_type);
 }
 
 static bool save_profile(void)
 {
     nvs_handle_t nvs;
     if (nvs_open("gopro", NVS_READWRITE, &nvs) != ESP_OK) return false;
-    uint8_t target[7];
-    memcpy(target, s_address, 6);
-    target[6] = s_address_type;
-    esp_err_t result = nvs_set_blob(nvs, "target", target, sizeof(target));
-    if (result == ESP_OK) result = nvs_commit(nvs);
-    nvs_close(nvs);
+    esp_err_t result = camera_profile_save_and_close(nvs, "target", s_address, s_address_type);
     if (result != ESP_OK) ESP_LOGW(TAG, "Profile save failed: %s", esp_err_to_name(result));
     return result == ESP_OK;
 }

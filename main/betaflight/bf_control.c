@@ -339,6 +339,17 @@ static void osd_duration(uint32_t seconds, char text[10])
         snprintf(text, 10, "%luH", (unsigned long)(seconds / 3600));
 }
 
+/* Keep vendor strings bounded even if they are not NUL terminated. */
+static unsigned osd_append(char line[17], unsigned used, const char *value)
+{
+    while (used < 16 && *value) {
+        unsigned char c = (unsigned char)*value++;
+        line[used++] = c >= 32 && c <= 126 ? (char)c : '?';
+    }
+    line[used] = 0;
+    return used;
+}
+
 void bf_camera_osd_configured(const camera_controller_state_t *camera,
                              const rr_settings_t *settings, bf_osd_state_t *state,
                              char lines[4][17])
@@ -360,30 +371,24 @@ void bf_camera_osd_configured(const camera_controller_state_t *camera,
         snprintf(lines[1], 17, "LOW BAT %u%%", (unsigned)camera->snapshot.battery);
     if (settings->osd_lines != 4) return;
 
-    bool telemetry = connected && camera->snapshot.valid;
+    const camera_snapshot_t *v = &camera->snapshot;
+    bool telemetry = connected && v->valid;
     if (telemetry && camera_can_request_recording(camera) && camera->recording &&
-        camera->snapshot.record_time_valid && !camera->stop_delay_remaining && !*camera_alert(camera)) {
+        v->record_time_valid && !camera->stop_delay_remaining && !*camera_alert(camera)) {
         char elapsed[10];
-        osd_duration(camera->snapshot.record_time, elapsed);
-        if (camera->snapshot.record_time_estimated) snprintf(lines[0], 17,
+        osd_duration(v->record_time, elapsed);
+        if (v->record_time_estimated) snprintf(lines[0], 17,
             strlen(elapsed) > 7 ? "REC ~%.8s" : "CAM REC ~%.7s", elapsed);
         else snprintf(lines[0], 17, "CAM REC %.8s", elapsed);
     }
-    if (!state->low_battery && battery && telemetry && camera->snapshot.remain_time_valid) {
+    if (!state->low_battery && battery && telemetry && v->remain_time_valid) {
         char remaining[10];
-        osd_duration(camera->snapshot.remain_time, remaining);
-        snprintf(lines[1], 17, "B%u%% R%.8s", (unsigned)camera->snapshot.battery, remaining);
+        osd_duration(v->remain_time, remaining);
+        snprintf(lines[1], 17, "B%u%% R%.8s", (unsigned)v->battery, remaining);
     }
-    snprintf(lines[2], 17, "CAM SETTINGS --");
-    if (telemetry && camera->snapshot.parameters_valid && camera->snapshot.parameters[0]) {
-        /* Bounded ASCII; vendor strings need not be NUL terminated. */
-        unsigned i = 0;
-        for (; i < 16 && camera->snapshot.parameters[i]; ++i) {
-            unsigned char c = (unsigned char)camera->snapshot.parameters[i];
-            lines[2][i] = c >= 32 && c <= 126 ? (char)c : '?';
-        }
-        lines[2][i] = '\0';
-    }
+    strcpy(lines[2], "CAM SETTINGS --");
+    if (telemetry && v->parameters_valid && v->parameters[0])
+        osd_append(lines[2], 0, v->parameters);
     osd_storage(camera, telemetry, lines[3]);
 }
 
@@ -445,10 +450,7 @@ void bf_camera_osd_layout(const camera_controller_state_t *camera,
             if (layout->rows[row][i] != '{') { lines[row][used++] = layout->rows[row][i++]; continue; }
             int token = rr_osd_token(layout->rows[row], &i);
             if (token < 0) break;
-            for (unsigned j = 0; values[token][j] && used < 16; ++j) {
-                unsigned char c = (unsigned char)values[token][j];
-                lines[row][used++] = c >= 32 && c <= 126 ? (char)c : '?';
-            }
+            used = osd_append(lines[row], used, values[token]);
         }
         lines[row][used] = 0;
     }

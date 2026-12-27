@@ -3,18 +3,16 @@ import { updateProblem } from '../web-configurator/protocol.mjs';
 import { boards, compareVersion, getUpdate, latestRelease } from './release.mjs';
 
 const $ = id => document.getElementById(id);
-const section = $('firmware-section');
 let device, locked, writing, checkedDevice, ready;
 let generation = 0;
 
 function controls() {
-  $('automatic-update').hidden = !ready || writing;
+  $('automatic-update').hidden = $('available').hidden = !ready || writing;
   $('automatic-update').disabled = locked || !ready || !!updateProblem(ready, device);
   $('check-again').disabled = locked || !device;
   $('check-again').hidden = writing;
   $('cancel').hidden = $('progress-text').hidden = $('progress').hidden = !writing;
   $('release-panel').hidden = !device;
-  $('available').hidden = !ready || writing;
 }
 
 function show(message, pkg = null) {

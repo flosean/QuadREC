@@ -65,21 +65,6 @@ ble_profile_t s_ble_profile = {.gattc_if = ESP_GATT_IF_NONE};
 #define REMOTE_NOTIFY_CHAR_UUID      0xFFF4
 #define REMOTE_WRITE_CHAR_UUID       0xFFF5
 
-static esp_bt_uuid_t s_filter_legacy_char_uuid = {
-    .len = ESP_UUID_LEN_16,
-    .uuid.uuid16 = REMOTE_LEGACY_CHAR_UUID,
-};
-
-static esp_bt_uuid_t s_filter_notify_char_uuid = {
-    .len = ESP_UUID_LEN_16,
-    .uuid.uuid16 = REMOTE_NOTIFY_CHAR_UUID,
-};
-
-static esp_bt_uuid_t s_filter_write_char_uuid = {
-    .len = ESP_UUID_LEN_16,
-    .uuid.uuid16 = REMOTE_WRITE_CHAR_UUID,
-};
-
 static esp_bt_uuid_t s_notify_descr_uuid = {
     .len = ESP_UUID_LEN_16,
     .uuid.uuid16 = ESP_GATT_UUID_CHAR_CLIENT_CONFIG,
@@ -169,53 +154,34 @@ esp_err_t ble_init(void) {
     ESP_ERROR_CHECK(esp_bt_controller_mem_release(ESP_BT_MODE_CLASSIC_BT));
 
     esp_bt_controller_config_t bt_cfg = BT_CONTROLLER_INIT_CONFIG_DEFAULT();
-    ret = esp_bt_controller_init(&bt_cfg);
-    if (ret) {
-        ESP_LOGE(TAG, "initialize controller failed: %s", esp_err_to_name(ret));
-        return ret;
-    }
+    const char *step = "initialize controller";
+    if ((ret = esp_bt_controller_init(&bt_cfg)) != ESP_OK) goto init_failed;
+    step = "enable controller";
+    if ((ret = esp_bt_controller_enable(ESP_BT_MODE_BLE)) != ESP_OK) goto init_failed;
+    step = "init bluedroid";
+    if ((ret = esp_bluedroid_init()) != ESP_OK) goto init_failed;
+    step = "enable bluedroid";
+    if ((ret = esp_bluedroid_enable()) != ESP_OK) goto init_failed;
 
-    ret = esp_bt_controller_enable(ESP_BT_MODE_BLE);
-    if (ret) {
-        ESP_LOGE(TAG, "enable controller failed: %s", esp_err_to_name(ret));
-        return ret;
-    }
-
-    ret = esp_bluedroid_init();
-    if (ret) {
-        ESP_LOGE(TAG, "init bluedroid failed: %s", esp_err_to_name(ret));
-        return ret;
-    }
-
-    ret = esp_bluedroid_enable();
-    if (ret) {
-        ESP_LOGE(TAG, "enable bluedroid failed: %s", esp_err_to_name(ret));
-        return ret;
-    }
-
-    ret = esp_ble_gap_register_callback(route_gap_event);
-    if (ret) {
-        ESP_LOGE(TAG, "gap register error, err code = %x", ret);
-        return ret;
-    }
-
-    ret = esp_ble_gattc_register_callback(gattc_event_handler);
-    if (ret) {
-        ESP_LOGE(TAG, "gattc register error, err code = %x", ret);
-        return ret;
-    }
-
-    ret = esp_ble_gattc_app_register(0);
-    if (ret) {
-        ESP_LOGE(TAG, "gattc app register error, err code = %x", ret);
-        return ret;
-    }
+    step = "gap";
+    if ((ret = esp_ble_gap_register_callback(route_gap_event)) != ESP_OK) goto register_failed;
+    step = "gattc";
+    if ((ret = esp_ble_gattc_register_callback(gattc_event_handler)) != ESP_OK) goto register_failed;
+    step = "gattc app";
+    if ((ret = esp_ble_gattc_app_register(0)) != ESP_OK) goto register_failed;
 
     ret = esp_ble_gatt_set_local_mtu(LOCAL_MTU);
     if (s_nano && ret != ESP_OK) return ret;
 
     ESP_LOGI(TAG, "ble_init success!");
     return ESP_OK;
+
+init_failed:
+    ESP_LOGE(TAG, "%s failed: %s", step, esp_err_to_name(ret));
+    return ret;
+register_failed:
+    ESP_LOGE(TAG, "%s register error, err code = %x", step, ret);
+    return ret;
 }
 
 static bool valid_address(const esp_bd_addr_t address)
@@ -246,10 +212,7 @@ static void try_to_connect(esp_bd_addr_t addr) {
     if (s_connecting || !valid_address(addr)) return;
     s_connecting = true;
     ESP_LOGD(TAG, "ACTION2_DIAG connect address_type=%u", best_addr_type);
-    esp_err_t open_result = esp_ble_gattc_open(s_ble_profile.gattc_if,
-                       addr,
-                       best_addr_type,
-                       true);
+    esp_err_t open_result = esp_ble_gattc_open(s_ble_profile.gattc_if, addr, best_addr_type, true);
     if (open_result != ESP_OK) {
         s_connecting = false;
         ESP_LOGW(TAG, "Could not start connection: %s", esp_err_to_name(open_result));
@@ -262,9 +225,7 @@ void ble_set_reconnect_target(const uint8_t address[ESP_BD_ADDR_LEN], uint8_t ad
 }
 
 esp_err_t ble_cancel_pending_connect(void) {
-    if (!s_connecting) {
-        return ESP_OK;
-    }
+    if (!s_connecting) return ESP_OK;
 
     esp_ble_gattc_cancel_open_params_t params = {
         .gattc_if = s_ble_profile.gattc_if,
@@ -296,36 +257,8 @@ esp_err_t ble_read(uint16_t conn_id, uint16_t handle) {
         ESP_LOGW(TAG, "Not connected, skip read");
         return ESP_FAIL;
     }
-    esp_err_t ret = esp_ble_gattc_read_char(s_ble_profile.gattc_if,
-                                            conn_id,
-                                            handle,
-                                            ESP_GATT_AUTH_REQ_NONE);
-    if (ret) {
-        ESP_LOGE(TAG, "read_char failed: %s", esp_err_to_name(ret));
-    }
-    return ret;
-}
-
-esp_err_t ble_write_without_response(uint16_t conn_id, uint16_t handle, const uint8_t *data, size_t length) {
-    if (!s_ble_profile.connection_status.is_connected) {
-        ESP_LOGW(TAG, "Not connected, skip write_without_response");
-        return ESP_FAIL;
-    }
-    if (s_nano && (conn_id != s_ble_profile.conn_id || !handle || handle != s_ble_profile.write_char_handle ||
-                   s_diagnostics.mtu < NANO_MIN_MTU || length > (size_t)s_diagnostics.mtu - 3)) {
-        return ESP_ERR_INVALID_ARG;
-    }
-    if (s_nano && s_setup != NANO_READY) return ESP_ERR_INVALID_STATE;
-    esp_err_t ret = esp_ble_gattc_write_char(s_ble_profile.gattc_if,
-                                             conn_id,
-                                             handle,
-                                             length,
-                                             (uint8_t *)data,
-                                             ESP_GATT_WRITE_TYPE_NO_RSP,
-                                             ESP_GATT_AUTH_REQ_NONE);
-    if (ret) {
-        ESP_LOGE(TAG, "write_char NO_RSP failed: %s", esp_err_to_name(ret));
-    }
+    esp_err_t ret = esp_ble_gattc_read_char(s_ble_profile.gattc_if, conn_id, handle, ESP_GATT_AUTH_REQ_NONE);
+    if (ret) ESP_LOGE(TAG, "read_char failed: %s", esp_err_to_name(ret));
     return ret;
 }
 
@@ -348,29 +281,31 @@ static esp_err_t wait_for_setup_write(esp_err_t queued) {
     return ESP_ERR_INVALID_STATE;
 }
 
-esp_err_t ble_write_with_response(uint16_t conn_id, uint16_t handle, const uint8_t *data, size_t length) {
+static esp_err_t write_char(uint16_t conn_id, uint16_t handle, const uint8_t *data, size_t length, bool response) {
     if (!s_ble_profile.connection_status.is_connected) {
-        ESP_LOGW(TAG, "Not connected, skip write_with_response");
+        ESP_LOGW(TAG, "Not connected, skip write_%s_response", response ? "with" : "without");
         return ESP_FAIL;
     }
     if (s_nano) {
-        if (conn_id != s_ble_profile.conn_id || !handle || handle != s_ble_profile.notify_char_handle) {
+        uint16_t expected = response ? s_ble_profile.notify_char_handle : s_ble_profile.write_char_handle;
+        if (conn_id != s_ble_profile.conn_id || !handle || handle != expected) return ESP_ERR_INVALID_ARG;
+        if (!response && (s_diagnostics.mtu < NANO_MIN_MTU || length > (size_t)s_diagnostics.mtu - 3))
             return ESP_ERR_INVALID_ARG;
-        }
-        if (s_setup != SUB_ACK) return ESP_ERR_INVALID_STATE;
-        s_setup = NANO_ENABLE;
+        if (s_setup != (response ? SUB_ACK : NANO_READY)) return ESP_ERR_INVALID_STATE;
+        if (response) s_setup = NANO_ENABLE;
     }
-    esp_err_t ret = esp_ble_gattc_write_char(s_ble_profile.gattc_if,
-                                             conn_id,
-                                             handle,
-                                             length,
-                                             (uint8_t *)data,
-                                             ESP_GATT_WRITE_TYPE_RSP,
-                                             ESP_GATT_AUTH_REQ_NONE);
-    if (ret) {
-        ESP_LOGE(TAG, "write_char RSP failed: %s", esp_err_to_name(ret));
-    }
-    return s_nano ? wait_for_setup_write(ret) : ret;
+    esp_err_t ret = esp_ble_gattc_write_char(s_ble_profile.gattc_if, conn_id, handle, length, (uint8_t *)data,
+        response ? ESP_GATT_WRITE_TYPE_RSP : ESP_GATT_WRITE_TYPE_NO_RSP, ESP_GATT_AUTH_REQ_NONE);
+    if (ret) ESP_LOGE(TAG, "write_char %s failed: %s", response ? "RSP" : "NO_RSP", esp_err_to_name(ret));
+    return response && s_nano ? wait_for_setup_write(ret) : ret;
+}
+
+esp_err_t ble_write_without_response(uint16_t conn_id, uint16_t handle, const uint8_t *data, size_t length) {
+    return write_char(conn_id, handle, data, length, false);
+}
+
+esp_err_t ble_write_with_response(uint16_t conn_id, uint16_t handle, const uint8_t *data, size_t length) {
+    return write_char(conn_id, handle, data, length, true);
 }
 
 esp_err_t ble_register_notify(uint16_t conn_id, uint16_t char_handle) {
@@ -514,7 +449,8 @@ static void gap_event_handler(esp_gap_ble_cb_event_t event, esp_ble_gap_cb_param
     }
 }
 
-static uint16_t find_characteristic(esp_gatt_if_t gattc_if, esp_bt_uuid_t uuid, uint8_t required) {
+static uint16_t find_characteristic(esp_gatt_if_t gattc_if, uint16_t id, uint8_t required) {
+    esp_bt_uuid_t uuid = {.len = ESP_UUID_LEN_16, .uuid.uuid16 = id};
     uint16_t count = 1;
     esp_gattc_char_elem_t item = {0};
     esp_gatt_status_t status = esp_ble_gattc_get_char_by_uuid(
@@ -555,16 +491,10 @@ static void gattc_event_handler(esp_gattc_cb_event_t event, esp_gatt_if_t gattc_
         s_diagnostics.mtu = 0;
         s_diagnostics.target_service_found = false;
 
+        const uint8_t *mac = param->connect.remote_bda;
         ESP_LOGI(TAG, "Connect to camera MAC: %02X:%02X:%02X:%02X:%02X:%02X",
-            param->connect.remote_bda[0],
-            param->connect.remote_bda[1],
-            param->connect.remote_bda[2],
-            param->connect.remote_bda[3],
-            param->connect.remote_bda[4],
-            param->connect.remote_bda[5]);
+                 mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
 
-        // Initiate MTU request
-        // Request the MTU
         if (esp_ble_gattc_send_mtu_req(gattc_if, param->connect.conn_id) != ESP_OK && s_nano) {
             ble_disconnect();
         }
@@ -631,10 +561,10 @@ static void gattc_event_handler(esp_gattc_cb_event_t event, esp_gatt_if_t gattc_
         }
         ESP_LOGI(TAG, "Service search complete, next get char by UUID");
 
-        s_ble_profile.notify_char_handle = find_characteristic(gattc_if, s_filter_notify_char_uuid,
+        s_ble_profile.notify_char_handle = find_characteristic(gattc_if, REMOTE_NOTIFY_CHAR_UUID,
             s_nano ? ESP_GATT_CHAR_PROP_BIT_NOTIFY | ESP_GATT_CHAR_PROP_BIT_WRITE : 0);
-        s_ble_profile.read_char_handle = s_nano ? 0 : find_characteristic(gattc_if, s_filter_legacy_char_uuid, 0);
-        s_ble_profile.write_char_handle = find_characteristic(gattc_if, s_filter_write_char_uuid,
+        s_ble_profile.read_char_handle = s_nano ? 0 : find_characteristic(gattc_if, REMOTE_LEGACY_CHAR_UUID, 0);
+        s_ble_profile.write_char_handle = find_characteristic(gattc_if, REMOTE_WRITE_CHAR_UUID,
             s_nano ? ESP_GATT_CHAR_PROP_BIT_NOTIFY | ESP_GATT_CHAR_PROP_BIT_WRITE_NR : 0);
         if (s_nano && (!s_ble_profile.notify_char_handle || !s_ble_profile.write_char_handle)) {
             ESP_LOGW(TAG, "Missing Nano FFF4/FFF5 characteristics or properties");

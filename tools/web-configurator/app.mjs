@@ -1,4 +1,5 @@
-import { Client, CMD, decodeSettings, decodeControl, enterPassthrough, loadPackage, sleep, updateProblem } from './protocol.mjs';
+import { Client, CMD, decodeSettings, decodeControl, savedSettings, savedControl, hasWakePeer, supportsDirection,
+  enterPassthrough, loadPackage, sleep, updateProblem } from './protocol.mjs';
 import { modes, pairingBlock, sampleLayout, settingsPolicy, osdFields, supportsField, controlHistory } from './setup.mjs';
 import { SerialTransport } from './serial.mjs';
 import { HttpTransport } from './http.mjs';
@@ -221,7 +222,7 @@ function renderControls() {
   $('nano-hint').hidden = !current || selected !== NANO;
   const locked = !!busy || !!current?.camera_busy;
   const diag = current?.diagnostics;
-  const hasDirection = [diag?.uart_direction, diag?.saved_uart_direction].every(n => [0, 1, 2].includes(n));
+  const hasDirection = supportsDirection(diag);
   $('uart-options').hidden = !hasDirection;
   $('uart-direction').disabled = readOnly || !hasDirection || !!current?.camera_busy;
   $('save-uart').disabled = readOnly || locked || !hasDirection ||
@@ -230,8 +231,7 @@ function renderControls() {
   $('dji-wake').hidden = !wake;
   if (wake) {
     const peer = current.wake_peer;
-    const known = typeof peer === 'string' && /^[0-9A-F]{12}0[01]$/.test(peer) &&
-      !/^(0{12}|F{12})/.test(peer) && !current.profile_save_error;
+    const known = hasWakePeer(current);
     $('dji-wake-state').textContent = known ?
       'Auto wake ' + (current.dji_wake ? 'on' : 'off') + ' · ' + peer.slice(0, 12).match(/../g).join(':') + '/' + peer.at(-1) +
       (current.link_paused ? ' · Link paused' : '') : 'Pair and save a camera to enable auto wake.';
@@ -309,6 +309,17 @@ function renderControls() {
   $('connection-badge').classList.toggle('connected', !!client);
   firmwarePanel?.(current, locked || !!current?.reset_pending, updating);
 }
+// Use the same field names and input types for loading and saving a draft.
+const basicFields = {user_mode_id: 'user', led_percent: 'led', low_battery_percent: 'low-battery',
+  link_paused: 'link-pause', action2_auto_video: 'action2-auto-video', gopro_auto_wake: 'gopro-auto-wake', hilight_user: 'hilight-user'};
+const controlFields = {record_mode: 'record-mode', stop_delay_seconds: 'stop-delay', auto_record: 'auto-record',
+  auto_stop: 'auto-stop', low_remaining_seconds: 'low-remaining', heads_up_warnings: 'heads-up'};
+function populateFields(fields, data) {
+  for (const [key, id] of Object.entries(fields)) {
+    const input = $(id);
+    input[input.type === 'checkbox' ? 'checked' : 'value'] = data[key];
+  }
+}
 function showInfo(value, populate) {
   current = value;
   $('version').textContent = value.version;
@@ -380,28 +391,16 @@ function showInfo(value, populate) {
     [2048, 'Internal storage full'], [4096, 'Storage full']];
   $('camera-warnings').textContent = warnings.filter(([bit]) => telemetry?.warnings & bit).map(([, text]) => text).join(' · ');
   // A restart after saving one section must not discard drafts in the others.
-  if (populate === 'all' || populate === 'layout' || (populate === 'settings' && value.osd_layout_version !== 1))
-    $('osd').value = value.settings_raw === undefined ? '2' : decodeSettings(value.saved_settings_raw ?? value.settings_raw).osd_lines;
-  if (populate === 'all' || populate === 'layout')
-    (value.saved_osd_layout ?? ['', '', '', '']).forEach((row, i) => { $(`layout-${i}`).value = row; });
-  if (populate === 'all' || populate === 'camera') $('camera').value = value.camera;
-  if (populate === 'all' || populate === 'settings') {
-    if (value.settings_raw !== undefined) {
-      const settings = decodeSettings(value.saved_settings_raw ?? value.settings_raw);
-      $('action2-auto-video').checked = settings.action2_auto_video;
-      $('gopro-auto-wake').checked = settings.gopro_auto_wake;
-      $('hilight-user').value = settings.hilight_user;
-      $('user').value = settings.user_mode_id;
-      $('led').value = settings.led_percent; $('low-battery').value = settings.low_battery_percent; $('link-pause').checked = settings.link_paused;
-    }
+  const all = populate === 'all', layout = all || populate === 'layout', settings = all || populate === 'settings';
+  const saved = (settings || layout) && value.settings_raw !== undefined ? savedSettings(value) : null;
+  if (layout || (settings && value.osd_layout_version !== 1)) $('osd').value = saved?.osd_lines ?? '2';
+  if (layout) (value.saved_osd_layout ?? ['', '', '', '']).forEach((row, i) => { layoutInputs[i].value = row; });
+  if (all || populate === 'camera') $('camera').value = value.camera;
+  if (settings) {
+    if (saved) populateFields(basicFields, saved);
     if ($('link-pause').checked || value.link_paused) $('advanced').open = true;
     if (value.control_raw === undefined) $('record-mode').value = '0';
-    else {
-      const control = decodeControl(value.saved_control_raw ?? value.control_raw);
-      $('record-mode').value = control.record_mode; $('stop-delay').value = control.stop_delay_seconds;
-      $('auto-record').checked = control.auto_record; $('auto-stop').checked = control.auto_stop;
-      $('low-remaining').value = control.low_remaining_seconds; $('heads-up').checked = control.heads_up_warnings;
-    }
+    else populateFields(controlFields, savedControl(value));
   }
   renderControls();
 }
@@ -514,20 +513,18 @@ $('save-settings').addEventListener('click', () => {
     }
   }
   const options = policy();
-  const changes = { user_mode_id: Number($('user').value),
-    led_percent: $('led').valueAsNumber, low_battery_percent: $('low-battery').valueAsNumber, link_paused: $('link-pause').checked };
-  if (current.osd_layout_version !== 1) changes.osd_lines = Number($('osd').value);
-  if (current.control_raw !== undefined) {
-    const delay = $('stop-delay').valueAsNumber;
-    if (Number.isInteger(delay) && delay >= 0 && delay <= 30) changes.stop_delay_seconds = delay;
-    Object.assign(changes, { record_mode: Number($('record-mode').value),
-      auto_record: $('auto-record').checked, auto_stop: $('auto-stop').checked,
-      low_remaining_seconds: $('low-remaining').valueAsNumber, heads_up_warnings: $('heads-up').checked });
+  const fields = current.control_raw === undefined ? basicFields : {...basicFields, ...controlFields};
+  const changes = {};
+  for (const [key, id] of Object.entries(fields)) {
+    const input = $(id);
+    if (key === 'action2_auto_video' && input.disabled || key === 'gopro_auto_wake' && !options.gopro ||
+        key === 'hilight_user' && !options.tag) continue;
+    const value = input.type === 'checkbox' ? input.checked : input.type === 'number' ? input.valueAsNumber : Number(input.value);
+    if (key === 'stop_delay_seconds' && (!Number.isInteger(value) || value < 0 || value > 30)) continue;
+    changes[key] = value;
   }
-  if (!$('action2-auto-video').disabled) changes.action2_auto_video = $('action2-auto-video').checked;
-  if (options.gopro) changes.gopro_auto_wake = $('gopro-auto-wake').checked;
-  if (options.tag) changes.hilight_user = Number($('hilight-user').value);
-  const tag = changes.hilight_user ?? decodeSettings(current.saved_settings_raw ?? current.settings_raw).hilight_user;
+  if (current.osd_layout_version !== 1) changes.osd_lines = Number($('osd').value);
+  const tag = changes.hilight_user ?? savedSettings(current).hilight_user;
   if (tag + 39 === changes.user_mode_id) {
     return result('Use different USER modes for HiLight and the recording switch. USER' + tag + ' is reserved for GoPro HiLight.', 'error');
   }

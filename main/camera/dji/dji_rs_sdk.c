@@ -34,54 +34,48 @@ static const char *resolution_name(uint8_t resolution)
         case VIDEO_RESOLUTION_2K_4_3: return "2.7K 4:3";
         case VIDEO_RESOLUTION_4K_4_3: return "4K 4:3";
         case VIDEO_RESOLUTION_4K_9_16: return "4K 9:16";
-        default: return "--";
+        default: return NULL;
     }
 }
 
-static const char *fps_name(uint8_t fps)
+/* Only explicitly recognized video modes can authorize a shutter. */
+typedef struct { uint8_t id; bool video; const char *name; } mode_info_t;
+static const mode_info_t unknown_mode = {.name = "CAMERA"};
+static const mode_info_t *mode_info(uint8_t id)
 {
-    switch (fps) {
-        case FPS_24: return "24";
-        case FPS_25: return "25";
-        case FPS_30: return "30";
-        case FPS_48: return "48";
-        case FPS_50: return "50";
-        case FPS_60: return "60";
-        case FPS_100: return "100";
-        case FPS_120: return "120";
-        case FPS_200: return "200";
-        case FPS_240: return "240";
-        default: return "--";
-    }
-}
-
-static const char *mode_name(uint8_t mode)
-{
-    switch (mode) {
-        case CAMERA_MODE_NORMAL: return "VIDEO";
-        case CAMERA_MODE_SLOW_MOTION: return "SLOW MOTION";
-        case CAMERA_MODE_TIMELAPSE: return "TIMELAPSE";
-        case CAMERA_MODE_PHOTO: return "PHOTO";
-        case CAMERA_MODE_HYPERLAPSE: return "HYPERLAPSE";
-        case CAMERA_MODE_SUPERNIGHT: return "SUPERNIGHT";
-        case CAMERA_MODE_PANORAMIC_VIDEO_360: return "360 VIDEO";
-        case CAMERA_MODE_HYPERLAPSE_360: return "360 HYPERLAPSE";
-        case CAMERA_MODE_PANORAMIC_PHOTO_360: return "360 PHOTO";
-        case CAMERA_MODE_BOOST_VIDEO_360: return "BOOST VIDEO";
-        case CAMERA_MODE_PANORAMIC_SUPERNIGHT_360: return "360 SUPERNIGHT";
-        case CAMERA_MODE_SINGLE_LENS_SUPERNIGHT_360: return "LENS SUPERNIGHT";
-        default: return "CAMERA";
-    }
+    static const mode_info_t modes[] = {
+        {CAMERA_MODE_NORMAL, true, "VIDEO"},
+        {CAMERA_MODE_SLOW_MOTION, true, "SLOW MOTION"},
+        {CAMERA_MODE_TIMELAPSE, true, "TIMELAPSE"},
+        {CAMERA_MODE_PHOTO, false, "PHOTO"},
+        {CAMERA_MODE_HYPERLAPSE, true, "HYPERLAPSE"},
+        {CAMERA_MODE_SUPERNIGHT, true, "SUPERNIGHT"},
+        {CAMERA_MODE_PANORAMIC_VIDEO_360, true, "360 VIDEO"},
+        {CAMERA_MODE_HYPERLAPSE_360, true, "360 HYPERLAPSE"},
+        {CAMERA_MODE_PANORAMIC_PHOTO_360, false, "360 PHOTO"},
+        {CAMERA_MODE_BOOST_VIDEO_360, true, "BOOST VIDEO"},
+        {CAMERA_MODE_PANORAMIC_SUPERNIGHT_360, true, "360 SUPERNIGHT"},
+        {CAMERA_MODE_SINGLE_LENS_SUPERNIGHT_360, true, "LENS SUPERNIGHT"},
+    };
+    for (size_t i = 0; i < sizeof(modes) / sizeof(modes[0]); ++i)
+        if (modes[i].id == id) return &modes[i];
+    return &unknown_mode;
 }
 
 static void camera_status_callback(void *data)
 {
     const camera_status_push_command_frame *status = data;
     if (status != NULL) {
+        static const char *const rates[] = {
+            [FPS_24] = "24", [FPS_25] = "25", [FPS_30] = "30", [FPS_48] = "48", [FPS_50] = "50",
+            [FPS_60] = "60", [FPS_100] = "100", [FPS_120] = "120", [FPS_200] = "200", [FPS_240] = "240",
+        };
         const char *resolution = resolution_name(status->video_resolution);
-        const char *fps = fps_name(status->fps_idx);
+        const char *fps = status->fps_idx < sizeof(rates) / sizeof(rates[0]) ? rates[status->fps_idx] : NULL;
+        const mode_info_t *mode = mode_info(status->camera_mode);
+        bool video = mode->video;
         char parameters[sizeof(s_snapshot.parameters)];
-        snprintf(parameters, sizeof(parameters), "%s %s", resolution, fps);
+        snprintf(parameters, sizeof(parameters), "%s %s", resolution ? resolution : "--", fps ? fps : "--");
         portENTER_CRITICAL(&s_snapshot_mux);
         bool same_mode = s_snapshot.valid && s_mode == status->camera_mode &&
             (TickType_t)(xTaskGetTickCount() - s_snapshot_tick) < pdMS_TO_TICKS(5000);
@@ -94,17 +88,6 @@ static void camera_status_callback(void *data)
         s_snapshot.record_time = status->record_time;
         s_snapshot.remain_time = status->remain_time;
         s_snapshot.remain_capacity = status->remain_capacity;
-        /* Photo/burst fields use different units; unknown modes remain unknown. */
-        bool video = s_mode == CAMERA_MODE_NORMAL ||
-                     s_mode == CAMERA_MODE_SLOW_MOTION ||
-                     s_mode == CAMERA_MODE_TIMELAPSE ||
-                     s_mode == CAMERA_MODE_HYPERLAPSE ||
-                     s_mode == CAMERA_MODE_SUPERNIGHT ||
-                     s_mode == CAMERA_MODE_PANORAMIC_VIDEO_360 ||
-                     s_mode == CAMERA_MODE_HYPERLAPSE_360 ||
-                     s_mode == CAMERA_MODE_BOOST_VIDEO_360 ||
-                     s_mode == CAMERA_MODE_PANORAMIC_SUPERNIGHT_360 ||
-                     s_mode == CAMERA_MODE_SINGLE_LENS_SUPERNIGHT_360;
         s_snapshot.sleeping = status->power_mode == 3;
         s_snapshot.power_on = status->power_mode == 0;
         s_snapshot.pre_recording = video && status->camera_status == CAMERA_STATUS_PRE_RECORDING;
@@ -122,7 +105,7 @@ static void camera_status_callback(void *data)
         s_snapshot.record_time_valid = s_snapshot.recording_valid;
         s_snapshot.remain_time_valid = video && status->remain_time != UINT32_MAX;
         s_snapshot.remain_capacity_valid = status->remain_capacity != UINT32_MAX;
-        s_snapshot.mode_valid = strcmp(mode_name(s_mode), "CAMERA") != 0;
+        s_snapshot.mode_valid = mode != &unknown_mode;
         s_snapshot.video_mode = video;
         s_snapshot.temperature_valid = status->temp_over <= 3;
         s_snapshot.temperature = status->temp_over;
@@ -131,9 +114,9 @@ static void camera_status_callback(void *data)
         if (!same_mode || s_mode <= CAMERA_MODE_SUBJECT_TRACKING ||
             (TickType_t)(s_snapshot_tick - s_parameters_tick) >= pdMS_TO_TICKS(5000)) {
             s_snapshot.parameters_valid = (s_mode == CAMERA_MODE_NORMAL || s_mode == CAMERA_MODE_SUPERNIGHT) &&
-                strcmp(resolution, "--") != 0 && strcmp(fps, "--") != 0;
+                resolution && fps;
             s_parameters_tick = s_snapshot_tick;
-            strcpy(s_snapshot.mode, mode_name(s_mode));
+            strcpy(s_snapshot.mode, mode->name);
             strcpy(s_snapshot.parameters, parameters);
         }
         portEXIT_CRITICAL(&s_snapshot_mux);
@@ -165,7 +148,7 @@ static void new_camera_status_callback(void *data)
                 s_snapshot.parameters[status->mode_param_length] = '\0';
                 s_parameters_tick = xTaskGetTickCount();
             } else {
-                strcpy(s_snapshot.mode, mode_name(s_mode));
+                strcpy(s_snapshot.mode, mode_info(s_mode)->name);
             }
         }
         portEXIT_CRITICAL(&s_snapshot_mux);
@@ -194,14 +177,9 @@ dji_rs_sdk_connect_result_t dji_rs_sdk_connect(uint16_t pairing_code, bool remem
     if (esp_read_mac(bluetooth_mac, ESP_MAC_BT) != ESP_OK) return DJI_RSDK_CONNECT_FAILED;
     int connected = connect_logic_protocol_connect(0x12345678, sizeof(bluetooth_mac), (const int8_t *)bluetooth_mac,
                                                    0, remembered ? 0 : 1, pairing_code, 0);
-    if (connected != 0) {
-        return connected == CONNECT_PROTOCOL_REJECTED ? DJI_RSDK_CONNECT_REJECTED : DJI_RSDK_CONNECT_FAILED;
-    }
-
-    if (!command_logic_check_version()) return DJI_RSDK_CONNECT_FAILED;
-    if (!dji_rs_sdk_resubscribe()) {
-        return DJI_RSDK_CONNECT_SUBSCRIBE_FAILED;
-    }
+    if (connected == CONNECT_PROTOCOL_REJECTED) return DJI_RSDK_CONNECT_REJECTED;
+    if (connected != 0 || !command_logic_check_version()) return DJI_RSDK_CONNECT_FAILED;
+    if (!dji_rs_sdk_resubscribe()) return DJI_RSDK_CONNECT_SUBSCRIBE_FAILED;
     return DJI_RSDK_CONNECT_READY;
 }
 
@@ -215,9 +193,7 @@ int dji_rs_sdk_set_recording(bool recording)
 {
     camera_snapshot_t snapshot;
     dji_rs_sdk_get_snapshot(&snapshot);
-    if (!snapshot.recording_valid) {
-        return -1;
-    }
+    if (!snapshot.recording_valid) return -1;
     if (snapshot.recording == recording) return 0;
     if (recording && camera_start_blocked(CAMERA_PROTOCOL_DJI_RSDK, &snapshot)) return -1;
     portENTER_CRITICAL(&s_snapshot_mux);
@@ -249,16 +225,14 @@ int dji_rs_sdk_set_recording(bool recording)
 
 void dji_rs_sdk_get_snapshot(camera_snapshot_t *snapshot)
 {
-    if (snapshot == NULL) {
-        return;
-    }
+    if (!snapshot) return;
     portENTER_CRITICAL(&s_snapshot_mux);
     *snapshot = s_snapshot;
     snapshot->valid = snapshot->valid &&
         (TickType_t)(xTaskGetTickCount() - s_snapshot_tick) < pdMS_TO_TICKS(5000);
     snapshot->parameters_valid = snapshot->parameters_valid &&
         (TickType_t)(xTaskGetTickCount() - s_parameters_tick) < pdMS_TO_TICKS(5000);
-    if (!snapshot->parameters_valid) strcpy(snapshot->mode, mode_name(s_mode));
+    if (!snapshot->parameters_valid) strcpy(snapshot->mode, mode_info(s_mode)->name);
     portEXIT_CRITICAL(&s_snapshot_mux);
     if (connect_logic_get_state() != PROTOCOL_CONNECTED) snapshot->valid = false;
     if (!snapshot->valid) {

@@ -757,12 +757,9 @@ esp_err_t camera_controller_request_pairing(void)
 
 static void get_raw_state(camera_controller_state_t *state)
 {
-    if (management_settings()->link_paused) {
-        *state = (camera_controller_state_t){.protocol = s_selected, .phase = CAMERA_PHASE_LINK_PAUSED};
-        return;
-    }
-    if (!s_initialized) {
-        *state = (camera_controller_state_t){.protocol = s_selected, .phase = s_phase};
+    bool paused = management_settings()->link_paused;
+    if (paused || !s_initialized) {
+        *state = (camera_controller_state_t){.protocol = s_selected, .phase = paused ? CAMERA_PHASE_LINK_PAUSED : s_phase};
         return;
     }
     if (s_selected == CAMERA_PROTOCOL_GOPRO) { gopro_get_state(state); return; }
@@ -790,20 +787,11 @@ static void get_raw_state(camera_controller_state_t *state)
         state->rssi = action2.rssi;
         if (state->phase != CAMERA_PHASE_RECONNECTING) {
             switch (action2.stage) {
-                case DJI_ACTION2_SESSION_SETUP:
-                    state->phase = CAMERA_PHASE_ACTION2_SESSION;
-                    break;
-                case DJI_ACTION2_WAITING_APPROVAL:
-                    state->phase = CAMERA_PHASE_ACTION2_PAIRING;
-                    break;
-                case DJI_ACTION2_READY:
-                    state->phase = CAMERA_PHASE_READY;
-                    break;
-                case DJI_ACTION2_REJECTED:
-                    state->phase = CAMERA_PHASE_PAIR_REJECTED;
-                    break;
-                default:
-                    break;
+            case DJI_ACTION2_SESSION_SETUP: state->phase = CAMERA_PHASE_ACTION2_SESSION; break;
+            case DJI_ACTION2_WAITING_APPROVAL: state->phase = CAMERA_PHASE_ACTION2_PAIRING; break;
+            case DJI_ACTION2_READY: state->phase = CAMERA_PHASE_READY; break;
+            case DJI_ACTION2_REJECTED: state->phase = CAMERA_PHASE_PAIR_REJECTED; break;
+            default: break;
             }
         }
     }

@@ -1,4 +1,4 @@
-import { decodeSettings, encodeLayout } from './protocol.mjs';
+import { action2Tokens, decodeSettings, encodeLayout } from './protocol.mjs';
 
 export const modes = [
   'Start with the switch low. Switch high to record and low to stop.',
@@ -88,7 +88,7 @@ export const osdFields = {
   current: 'Battery current', total: 'Total capacity',
 };
 export function supportsField(name, camera, extended) {
-  if (['voltage', 'bat_temp', 'current', 'total'].includes(name)) return camera === 2 && extended;
+  if (action2Tokens.includes(name)) return camera === 2 && extended;
   if (name === 'tags') return camera === 3;
   if (name === 'eis') return camera === 1;
   if (name === 'preset') return camera === 1 || camera === 3;
@@ -111,7 +111,7 @@ export function sampleLayout(rows, lines, camera, extended, scenario = 'recordin
     mode: offline ? 'MODE --' : 'VIDEO', preset: camera === 1 ? 'C1' : 'P1', tags: 'H2', eis: 'RS',
     voltage: '3.98V', bat_temp: '31.5C', current: '-320mA', total: '32000MB',
   };
-  for (const key of ['format', 'preset', 'tags', 'eis', 'voltage', 'bat_temp', 'current', 'total']) {
+  for (const key of ['format', 'preset', 'tags', 'eis', ...action2Tokens]) {
     if (offline || !supportsField(key, camera, extended))
       values[key] = key === 'tags' ? 'H--' : key === 'format' ? 'FORMAT --' : '--';
   }

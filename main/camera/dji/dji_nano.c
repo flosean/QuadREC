@@ -19,6 +19,8 @@
 
 #define TAG "DJI_NANO"
 #define NANO_NS "dji_nano"
+#define VIDEO_PARAM "cam_video_param_v2"
+enum { VIDEO_NAME_SIZE = sizeof(VIDEO_PARAM) - 1, VIDEO_NAME_END = 15 + VIDEO_NAME_SIZE };
 #define STATUS_MS 4000U
 #define COMMAND_MS 8000U
 
@@ -50,9 +52,6 @@ static bool connected(void)
 {
     return s_ble_profile.connection_status.is_connected && connect_logic_get_state() == BLE_CONNECTED;
 }
-
-static uint16_t le16(const uint8_t *p) { return (uint16_t)(p[0] | (p[1] << 8)); }
-static uint32_t le32(const uint8_t *p) { return le16(p) | ((uint32_t)le16(p + 2) << 16); }
 
 static const char *mode_name(uint8_t mode)
 {
@@ -87,10 +86,10 @@ static const char *resolution(uint8_t code)
  * a little-endian size and the value. Ignore unrelated/unknown items. */
 static bool video_format(const uint8_t *p, size_t n, char text[21])
 {
-    const size_t pos = 15 + sizeof("cam_video_param_v2") - 1 + 6;
+    const size_t pos = VIDEO_NAME_END + 6;
     static const uint8_t fps[] = {0,24,25,30,48,50,60,120,240,0,100,96};
     if (n < pos + 4 || p[0] != 2 || p[1] != 6 ||
-        le16(p + pos) < 2 || le16(p + pos) > n - pos - 2) return false;
+        duml_le16(p + pos) < 2 || duml_le16(p + pos) > n - pos - 2) return false;
     const char *res = resolution(p[pos + 2]);
     uint8_t index = p[pos + 3];
     if (!res || index >= sizeof(fps) || !fps[index]) return false;
@@ -123,32 +122,31 @@ static void camera_status(const uint8_t *p, uint32_t now)
     /* Keep the adjacent bytes for ground diagnostics only. */
     memcpy(v->nano_time_bytes, p + 17, 4);
     memcpy(v->nano_time_bytes + 4, p + 29, 4);
-    v->record_time = le16(p + 29);
+    v->record_time = duml_le16(p + 29);
     v->record_time_valid = c->recording_valid && c->recording && v->record_time != UINT16_MAX;
-    uint32_t total = le32(p + 5);
-    v->remain_capacity = le32(p + 9);
+    uint32_t total = duml_le32(p + 5);
+    v->remain_capacity = duml_le32(p + 9);
     v->remain_capacity_valid = total != UINT32_MAX && v->remain_capacity <= total;
     v->storage_valid = total && v->remain_capacity_valid;
     v->storage = v->storage_valid && !v->remain_capacity ? 1 : 0;
-    v->remain_time = le16(p + 17);
+    v->remain_time = duml_le16(p + 17);
     v->remain_time_valid = v->video_mode && v->remain_time != UINT16_MAX;
     if (c->command_pending && !s.queued && c->recording_valid && c->recording == s.target)
         finish(0);
 }
 
-static void handle_frame(const uint8_t *data, size_t length)
+static void handle_frame(duml_frame_t f)
 {
-    duml_frame_t f;
-    if (!duml_parse(data, length, &f) || data[5] != 2) return;
+    if (f.receiver != 2) return;
     const uint8_t *p = f.payload;
     size_t n = f.payload_length;
-    uint8_t src = data[4];
-    uint16_t cmd = (uint16_t)((f.command_set << 8) | f.command_id);
+    uint8_t src = f.sender;
+    uint16_t cmd = duml_command(f);
     bool push = f.flags == 0;
     uint32_t now = now_ms();
     char format[21] = {0};
-    bool config = cmd == 0x0099 && src == 0x28 && push && n >= 33 &&
-        le16(p + 13) == 18 && !memcmp(p + 15, "cam_video_param_v2", 18);
+    bool config = cmd == 0x0099 && src == 0x28 && push && n >= VIDEO_NAME_END &&
+        duml_le16(p + 13) == VIDEO_NAME_SIZE && !memcmp(p + 15, VIDEO_PARAM, VIDEO_NAME_SIZE);
     bool formatted = config && video_format(p, n, format);
     portENTER_CRITICAL(&s_mux);
     if (s.state.phase == CAMERA_PHASE_VERIFYING && src == 7 &&
@@ -313,10 +311,11 @@ static bool open_session(void)
 static bool service(uint32_t now, uint32_t *ping_ms, unsigned *setup)
 {
     static const uint8_t ping[] = {1,1}, info[] = {'1','1',0,0,0};
-    static const uint8_t subscribe[] = {
-        2,2,0,0, 1,0,0,0, 0,0,0, 24,0, 18,0,
-        'c','a','m','_','v','i','d','e','o','_','p','a','r','a','m','_','v','2', 0,0,0,0
+    static const struct { uint8_t header[15], name[VIDEO_NAME_SIZE + 4]; } subscribe = {
+        {2,2,0,0, 1,0,0,0, 0,0,0, VIDEO_NAME_SIZE + 6,0, VIDEO_NAME_SIZE,0},
+        VIDEO_PARAM /* The remaining four bytes are reserved zeros. */
     };
+    _Static_assert(sizeof(subscribe) == VIDEO_NAME_END + 4, "Unexpected padding");
     uint16_t seq;
     portENTER_CRITICAL(&s_mux);
     if (s.reply_approval) {
@@ -365,7 +364,7 @@ static bool service(uint32_t now, uint32_t *ping_ms, unsigned *setup)
     }
     if (setup_allowed && *setup < 2) {
         if ((*setup)++ == 0) return send_frame(0x88, ++s_seq, 0x40, 0x0032, info, sizeof(info));
-        return send_frame(0x28, ++s_seq, 0x40, 0x0099, subscribe, sizeof(subscribe));
+        return send_frame(0x28, ++s_seq, 0x40, 0x0099, (const uint8_t *)&subscribe, sizeof(subscribe));
     }
     return true;
 }

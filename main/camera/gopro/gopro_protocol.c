@@ -207,6 +207,7 @@ bool gopro_parse_status(const uint8_t *data, size_t length, gopro_status_t *stat
     bool wide = data[0] == GOPRO_QUERY_STATUS_2B;
     if (!wide && data[0] != GOPRO_QUERY_STATUS) return false;
     gopro_status_t result = {0};
+    camera_snapshot_t *v = &result.telemetry;
     unsigned found = 0;
     int flatmode = -1;
     bool battery_absent = false;
@@ -219,105 +220,83 @@ bool gopro_parse_status(const uint8_t *data, size_t length, gopro_status_t *stat
         if (id > UINT8_MAX) { i += size; continue; }
         if (seen[id / 8] & (1U << (id % 8))) return false;
         seen[id / 8] |= (uint8_t)(1U << (id % 8));
-        unsigned bit = 0;
+        /* Validate field width before reading a value. Unknown TLVs stay opaque. */
+        static const struct { uint8_t width; bool flag; } fields[] = {
+            [GOPRO_STATUS_BUSY] = {1, true}, [GOPRO_STATUS_ENCODING] = {1, true},
+            [GOPRO_STATUS_READY] = {1, true}, [GOPRO_STATUS_BATTERY_PRESENT] = {1, true},
+            [GOPRO_STATUS_BATTERY] = {1}, [GOPRO_STATUS_HILIGHTS] = {1}, [GOPRO_STATUS_FLATMODE] = {1},
+            [GOPRO_STATUS_STORAGE] = {1}, [GOPRO_STATUS_FREE_SPACE] = {8},
+            [GOPRO_STATUS_PRESET] = {4}, [GOPRO_STATUS_PRESET_GROUP] = {4},
+            [6] = {1, true}, [85] = {1, true}, [111] = {1, true}, [13] = {4}, [35] = {4},
+        };
+        if (id >= sizeof(fields) / sizeof(fields[0]) || !fields[id].width) { i += size; continue; }
+        if (size != fields[id].width || (fields[id].flag && data[i] > 1)) return false;
+        uint8_t byte = data[i];
         switch (id) {
-        case GOPRO_STATUS_BUSY: case GOPRO_STATUS_ENCODING: case GOPRO_STATUS_READY:
-            if (size != 1 || data[i] > 1) return false;
-            if (id == GOPRO_STATUS_BUSY) { result.busy = data[i]; bit = 1; }
-            if (id == GOPRO_STATUS_ENCODING) { result.encoding = data[i]; bit = 2; }
-            if (id == GOPRO_STATUS_READY) { result.ready = data[i]; bit = 4; }
-            break;
-        case GOPRO_STATUS_BATTERY_PRESENT:
-            if (size != 1 || data[i] > 1) return false;
-            battery_absent = data[i] == 0;
-            break;
-        case GOPRO_STATUS_BATTERY:
-            if (size != 1) return false;
-            result.battery = data[i]; bit = 8;
+        case GOPRO_STATUS_BUSY: result.busy = byte; found |= 1; break;
+        case GOPRO_STATUS_ENCODING: result.encoding = byte; found |= 2; break;
+        case GOPRO_STATUS_READY: result.ready = byte; found |= 4; break;
+        case GOPRO_STATUS_BATTERY_PRESENT: battery_absent = !byte; break;
+        case GOPRO_STATUS_BATTERY: result.battery = byte; found |= 8; break;
+        case GOPRO_STATUS_HILIGHTS: v->hilights = byte; v->hilights_valid = true; break;
+        case GOPRO_STATUS_FLATMODE: flatmode = byte; break;
+        case GOPRO_STATUS_PRESET_GROUP:
+            result.preset_group = (uint32_t)big_endian(data + i, size);
+            found |= 16;
             break;
         case GOPRO_STATUS_PRESET:
-            if (size != 4) return false;
-            result.telemetry.preset = (uint32_t)big_endian(data + i, size);
-            result.telemetry.preset_valid = result.telemetry.preset != UINT32_MAX;
+            v->preset = (uint32_t)big_endian(data + i, size);
+            v->preset_valid = v->preset != UINT32_MAX;
             break;
-        case GOPRO_STATUS_HILIGHTS:
-            if (size != 1) return false;
-            result.telemetry.hilights = data[i];
-            result.telemetry.hilights_valid = true;
+        case 6: v->temperature_valid = true; v->temperature = byte ? 2 : 0; break;
+        case 85: v->cold_valid = true; v->cold = byte; break;
+        case 111: v->write_speed_valid = true; v->write_speed_error = byte; break;
+        case 13:
+            v->record_time = (uint32_t)big_endian(data + i, size);
+            v->record_time_valid = true;
             break;
-        case GOPRO_STATUS_FLATMODE:
-            if (size != 1) return false;
-            flatmode = data[i];
-            break;
-        case GOPRO_STATUS_PRESET_GROUP:
-            if (size != 4) return false;
-            result.preset_group = (uint32_t)big_endian(data + i, size);
-            bit = 16;
-            break;
-        /* Optional values from the official Open GoPro API 2.0 status schema.
-         * Missing fields stay invalid; unknown enums are never treated as OK. */
-        case 13: case 35:
-            if (size != 4) return false;
-            if (id == 13) {
-                result.telemetry.record_time = (uint32_t)big_endian(data + i, 4);
-                result.telemetry.record_time_valid = true;
-            } else {
-                result.telemetry.remain_time = (uint32_t)big_endian(data + i, 4);
-                result.telemetry.remain_time_valid = result.telemetry.remain_time != UINT32_MAX;
-            }
+        case 35:
+            v->remain_time = (uint32_t)big_endian(data + i, size);
+            v->remain_time_valid = v->remain_time != UINT32_MAX;
             break;
         case GOPRO_STATUS_FREE_SPACE: {
-            if (size != 8) return false;
             /* Reserve zero for an actual zero reading, not a rounded KiB value. */
             uint64_t kb = big_endian(data + i, 8);
             uint64_t mb = kb && kb < 1024 ? 1 : kb / 1024;
-            result.telemetry.remain_capacity_valid = mb <= UINT32_MAX;
-            result.telemetry.remain_capacity = (uint32_t)mb;
+            v->remain_capacity_valid = mb <= UINT32_MAX;
+            v->remain_capacity = (uint32_t)mb;
             break;
         }
         case GOPRO_STATUS_STORAGE:
-            if (size != 1) return false;
-            result.telemetry.storage = data[i];
-            result.telemetry.storage_valid = data[i] <= 4 || data[i] == 8;
-            break;
-        case 6: case 85: case 111:
-            if (size != 1 || data[i] > 1) return false;
-            if (id == 6) {
-                result.telemetry.temperature_valid = true;
-                result.telemetry.temperature = data[i] ? 2 : 0;
-            } else if (id == 85) {
-                result.telemetry.cold_valid = true; result.telemetry.cold = data[i];
-            } else {
-                result.telemetry.write_speed_valid = true; result.telemetry.write_speed_error = data[i];
-            }
+            v->storage = byte;
+            v->storage_valid = byte <= 4 || byte == 8;
             break;
         default: break;
         }
-        found |= bit;
         i += size;
     }
     /* Externally powered cameras may explicitly report no internal battery. */
     if (battery_absent) { found |= 8; result.battery = 0; }
     if (found != 31 || result.battery > 100) return false;
     result.battery_valid = !battery_absent;
-    result.telemetry.valid = true;
-    result.telemetry.recording = result.encoding;
-    result.telemetry.battery = result.battery;
-    result.telemetry.mode_valid = true;
-    result.telemetry.video_mode = result.preset_group == GOPRO_PRESET_GROUP_VIDEO;
+    v->valid = true;
+    v->recording = result.encoding;
+    v->battery = result.battery;
+    v->mode_valid = true;
+    v->video_mode = result.preset_group == GOPRO_PRESET_GROUP_VIDEO;
     /* Mission has a single flat preset group. GENERAL alone never authorizes
      * the shutter. Check EnumFlatMode for Video, Looping or Slo-Mo. */
     bool general = wide && result.preset_group == GOPRO_PRESET_GROUP_GENERAL;
-    if (general || (wide && result.telemetry.video_mode && flatmode >= 0))
-        result.telemetry.video_mode = flatmode == 12 || flatmode == 15 || flatmode == 27;
-    result.telemetry.recording_valid = result.telemetry.video_mode;
-    result.telemetry.hilights_valid &= result.telemetry.video_mode && result.encoding;
-    result.telemetry.record_time_valid &= result.telemetry.video_mode;
-    result.telemetry.remain_time_valid &= result.telemetry.video_mode;
+    if (general || (wide && v->video_mode && flatmode >= 0))
+        v->video_mode = flatmode == 12 || flatmode == 15 || flatmode == 27;
+    v->recording_valid = v->video_mode;
+    v->hilights_valid &= v->video_mode && result.encoding;
+    v->record_time_valid &= v->video_mode;
+    v->remain_time_valid &= v->video_mode;
     bool photo = result.preset_group == 1001 || (general && flatmode >= 16 && flatmode <= 19);
     bool lapse = result.preset_group == 1002 || (general && (flatmode == 13 || flatmode == 24));
-    snprintf(result.telemetry.mode, sizeof(result.telemetry.mode), "%s",
-        result.telemetry.video_mode ? "VIDEO" : photo ? "PHOTO" : lapse ? "TIMELAPSE" : "NON-VIDEO");
+    snprintf(v->mode, sizeof(v->mode), "%s",
+        v->video_mode ? "VIDEO" : photo ? "PHOTO" : lapse ? "TIMELAPSE" : "NON-VIDEO");
     *status = result;
     return true;
 }
@@ -355,13 +334,13 @@ bool gopro_parse_format(const uint8_t *data, size_t length, char parameters[21])
             if (size != 1 || (found & bit)) return false;
             found |= bit;
             if (id == 2) res = resolution(data[i]);
-            else switch (data[i]) {
-            case 0: fps = 240; break; case 1: fps = 120; break; case 2: fps = 100; break;
-            case 3: fps = 90; break; case 5: fps = 60; break; case 6: fps = 50; break;
-            case 8: fps = 30; break; case 9: fps = 25; break; case 10: fps = 24; break;
-            case 13: fps = 200; break; case 15: fps = 400; break; case 16: fps = 360; break;
-            case 17: fps = 300; break; case 18: fps = 480; break; case 19: fps = 960; break;
-            case 20: fps = 800; break; default: break;
+            else {
+                static const uint16_t rates[] = {
+                    [0] = 240, [1] = 120, [2] = 100, [3] = 90, [5] = 60, [6] = 50,
+                    [8] = 30, [9] = 25, [10] = 24, [13] = 200, [15] = 400, [16] = 360,
+                    [17] = 300, [18] = 480, [19] = 960, [20] = 800,
+                };
+                if (data[i] < sizeof(rates) / sizeof(rates[0])) fps = rates[data[i]];
             }
         }
         i += size;

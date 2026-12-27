@@ -1,6 +1,6 @@
 // Shared by the hosted configurator and the direct ESP32 installer.
 // A release never controls the destination addresses or download host.
-import { loadPackage, updateProblem } from '../web-configurator/protocol.mjs';
+import { hex, loadPackage, updateProblem } from '../web-configurator/protocol.mjs';
 import { sha256 } from '../web-configurator/sha256.mjs';
 
 export const boards = [
@@ -38,7 +38,7 @@ export async function verifiedFile(release, board, name, max) {
   if (!entry || !Number.isInteger(entry.size) || entry.size <= 0 || entry.size > max ||
       !/^[a-f0-9]{64}$/.test(entry.sha256)) throw new Error('Missing or invalid release data.');
   const data = await get(release.version + '/' + board.key + '/' + name, entry.size);
-  const digest = Array.from(await sha256(data), b => b.toString(16).padStart(2, '0')).join('');
+  const digest = hex(await sha256(data));
   if (entry.size !== data.length || digest !== entry.sha256) throw new Error('Download verification failed. Retry.');
   return data;
 }

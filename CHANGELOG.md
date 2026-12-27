@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.5.3](https://github.com/flosean/QuadREC/releases/tag/v1.5.3) - 2026-12-27
+
+- Simplify Bluetooth operations, camera packet processing and the C6 display driver. The pairing format, UART pin assignments and recording controls stay the same.
+- Share settings and validation logic in the configurator and desktop manager. Existing dual-slot installations can use the matching update ZIP.
+- See the [verification log](docs/verification-status.md#2026-12-27-release-153) for software checks and remaining hardware tests.
+
 ## [1.5.2](https://github.com/flosean/QuadREC/releases/tag/v1.5.2) - 2026-12-26
 
 - Listen throughout the first targeted BLE scan and check DJI registration and connection progress sooner. GoPro can retry a busy hardware query after 100 ms. Existing pairing, storage, recording confirmation and restart safeguards remain in place.

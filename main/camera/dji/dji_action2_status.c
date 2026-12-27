@@ -2,16 +2,6 @@
 #include <stdio.h>
 #include <string.h>
 
-static uint16_t le16(const uint8_t *p)
-{
-    return (uint16_t)(p[0] | ((uint16_t)p[1] << 8));
-}
-
-static uint32_t le32(const uint8_t *p)
-{
-    return le16(p) | ((uint32_t)le16(p + 2) << 16);
-}
-
 a2_query_t *action2_query(action2_status_t *s, uint8_t id)
 {
     switch (id) {
@@ -53,11 +43,11 @@ bool action2_read_reply(action2_status_t *s, const duml_frame_t *f, uint32_t now
         /* 02/71 reports the selected medium. Byte 1 does not reliably
          * distinguish the internal store from a module's microSD. */
         if (n < 18) return false;
-        uint32_t total = le32(p + 2), available = le32(p + 6);
+        uint32_t total = duml_le32(p + 2), available = duml_le32(p + 6);
         if (total == UINT32_MAX || available > total) return false;
         s->total_mb = total;
         s->free_mb = available;
-        s->remaining_s = le32(p + 14);
+        s->remaining_s = duml_le32(p + 14);
         s->space_ms = now;
         s->space_supported = s->has_space = true;
         q->answered = true;
@@ -72,9 +62,9 @@ bool action2_read_battery(action2_status_t *s, const uint8_t *p, size_t n, uint3
     /* The query reply includes a result byte before the battery struct. */
     if (n < 22 || p[0] != 0 || p[21] > 100) return false;
     s->battery = p[21];
-    s->mv = le16(p + 2);
-    s->ma = (int32_t)le32(p + 6);
-    s->temp_c10 = (int16_t)le16(p + 18);
+    s->mv = duml_le16(p + 2);
+    s->ma = (int32_t)duml_le32(p + 6);
+    s->temp_c10 = (int16_t)duml_le16(p + 18);
     s->battery_ms = now;
     s->has_battery = true;
     return true;

@@ -38,6 +38,7 @@ SETTINGS_KEYS = {"osd_lines", "led_percent", "low_battery_percent", "action2_aut
 NUMERIC_LIMITS = {"led_percent": (1, 100), "low_battery_percent": (0, 100),
                   "stop_delay_seconds": (0, 30), "low_remaining_seconds": (0, 3600)}
 MAX_PAYLOAD = 1040
+PROFILE_ERROR = "Camera profile not saved. Check storage and verify the camera after restart."
 PHASES = ("Starting", "Idle", "Searching", "Waiting for approval", "Connecting Action 2",
           "Approve pairing on the camera", "Waiting for camera status", "Connected",
           "Reconnecting", "Camera not found", "Unsupported camera services",
@@ -146,19 +147,17 @@ def _can_set_action2_video(info):
     return info.get("camera") == CAMERAS["action2"] and info.get("action2_controls") == 1
 
 
+def _observed(source, key, label):
+    age = source.get(key + "_age_s")
+    return f"{label} ({age} s ago)" if age is not None else "no sample"
+
+
 def describe_status(value):
     phase = value.get("phase", 0)
     telemetry = value.get("telemetry")
     nano = value.get("camera") == CAMERAS["nano"]
     action2 = value.get("camera") == CAMERAS["action2"]
     camera = {1: "DJI R SDK", 2: "DJI Action 2", 3: "GoPro", 4: NANO_LABEL}.get(value.get("camera"), "Unknown")
-    recording = "Recording" if value.get("recording") else "Standby"
-    if value.get("command_pending"):
-        recording = "Waiting for camera command"
-    elif value.get("saving"):
-        recording = "Camera busy / saving"
-    elif not value.get("recording_valid"):
-        recording = "Recording status unavailable"
     feedback = {1: "Starting recording — awaiting camera confirmation", 2: "Waiting for recording stop",
                 3: "Recording start failed", 4: "Camera has not stopped recording",
                 5: "Recording state unknown — check camera",
@@ -169,6 +168,14 @@ def describe_status(value):
         recording = f"Stop requested in {value['stop_delay_remaining']} seconds; wait for camera confirmation"
     elif telemetry and telemetry.get("starting"):
         recording = feedback[1]
+    elif value.get("command_pending"):
+        recording = "Waiting for camera command"
+    elif value.get("saving"):
+        recording = "Camera busy / saving"
+    elif not value.get("recording_valid"):
+        recording = "Recording status unavailable"
+    else:
+        recording = "Recording" if value.get("recording") else "Standby"
     battery = f"{value['battery']}%" if value.get("battery_valid") else "Unavailable"
     phase_label = PHASES[phase] if 0 <= phase < len(PHASES) else "Unknown state"
     if nano and phase == 4:
@@ -182,7 +189,7 @@ def describe_status(value):
     if value.get("pending_verify"):
         result += "\nChecking the new firmware…"
     if value.get("profile_save_error"):
-        result += "\nCamera profile not saved. Check storage and verify the camera after restart."
+        result += "\n" + PROFILE_ERROR
     if value.get("storage_error"):
         result += "\nSettings storage needs recovery; camera changes are unavailable."
     if value.get("stop_storage_error"):
@@ -226,9 +233,6 @@ def describe_status(value):
                 handshake = "Betaflight identified this boot" if history.get("msp") else "Management only"
                 result += (f"\nModule UART | TX GPIO{history['uart_tx']} | RX GPIO{history['uart_rx']}"
                            f" | {direction} | {handshake}")
-            def observed(label, key):
-                age = history.get(key + "_age_s")
-                return f"{label} ({age} s ago)" if age is not None else "no sample"
 
             signal = history.get("input", "").replace("_", " ")
             if history.get("user") in (0, 1):
@@ -239,12 +243,12 @@ def describe_status(value):
             pending = history.get("pending", "none")
             if pending == "review":
                 pending = "Previous stop unconfirmed. Check the camera. No automatic stop queued."
-            result += (f"\nHistory at refresh | FC {observed(signal, 'fc')} | Request {observed(target, 'request')}"
-                       f" | Pending at pause {pending} | Camera {observed(history.get('camera'), 'camera')}"
-                       f" | OSD {history.get('osd') or 'unknown'} | Last {observed('ACK', 'ack')}")
+            result += (f"\nHistory at refresh | FC {_observed(history, 'fc', signal)} | Request {_observed(history, 'request', target)}"
+                       f" | Pending at pause {pending} | Camera {_observed(history, 'camera', history.get('camera'))}"
+                       f" | OSD {history.get('osd') or 'unknown'} | Last {_observed(history, 'ack', 'ACK')}")
             if history.get("issue"):
                 issue = history["issue"].replace("_", " ")
-                result += f"\nLast issue this boot | {observed(issue, 'issue')} {history.get('issue_warning', '')}".rstrip()
+                result += f"\nLast issue this boot | {_observed(history, 'issue', issue)} {history.get('issue_warning', '')}".rstrip()
     diag = value.get("diagnostics")
     if diag:
         if supports_direction(value):
@@ -255,15 +259,12 @@ def describe_status(value):
             result += f"\nDJI wake this boot | {diag['wake_result']} | Broadcasts sent {diag['wake_broadcasts']}"
         if diag.get("status_recovery"):
             result += "\nDJI status recovery | " + diag["status_recovery"]
-        def observation(key, label):
-            seconds = diag.get(key + "_age_s")
-            return f"{label} ({seconds} s ago)" if seconds is not None else "no sample"
-        result += "\nBefore setup | " + (observation("sample", diag["wait"])
+        result += "\nBefore setup | " + (_observed(diag, "sample", diag["wait"])
                                         if diag.get("sample_age_s") is not None else diag["wait"])
-        result += "\nLast stop request | " + observation("stop", diag.get("stop"))
-        result += "\nLast blocked start | " + observation("blocked", diag.get("blocked"))
-        result += "\nLast confirmed REC | " + observation("rec", "Camera reported recording")
-        result += "\nLast start retry | " + observation("retry", "Recording still requested after 20 s")
+        result += "\nLast stop request | " + _observed(diag, "stop", diag.get("stop"))
+        result += "\nLast blocked start | " + _observed(diag, "blocked", diag.get("blocked"))
+        result += "\nLast confirmed REC | " + _observed(diag, "rec", "Camera reported recording")
+        result += "\nLast start retry | " + _observed(diag, "retry", "Recording still requested after 20 s")
         if diag.get("nano_0280"):
             raw = diag["nano_0280"]
             result += f"\nNano 02/80 raw bytes | +17 {raw['at_17']} | +29 {raw['at_29']}"
@@ -556,17 +557,23 @@ class Client:
             raise
 
 
-def cli_response(port, command, timeout=3):
+def cli_response(port, command, timeout=3, *, forwarding=False):
     port.write(command + b"\r\n")
     data = bytearray()
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         chunk = port.read(2048)
         data.extend(chunk)
+        if forwarding:
+            if b"Forwarding" in data:
+                return
+            continue
         # Comments also begin '# '. Require a full prompt and an idle read,
         # otherwise a USB packet boundary inside '# Betaflight' truncates it.
         if not chunk and data.endswith(b"\n# "):
             return data.decode("ascii", errors="replace")
+    if forwarding:
+        raise TimeoutError("Betaflight did not confirm passthrough")
     raise TimeoutError("Betaflight CLI did not respond. Close Configurator; if already in passthrough use --direct.")
 
 
@@ -613,14 +620,7 @@ def enter_passthrough(port, uart=None, log=print):
         baud = values[0].split(" = ", 1)[1]
     if baud != "115200":
         raise ValueError("Selected UART must already have MSP enabled at 115200 in Betaflight")
-    port.write(f"serialpassthrough {target} 115200 rxtx\r\n".encode())
-    deadline = time.monotonic() + 3
-    data = bytearray()
-    while time.monotonic() < deadline:
-        data.extend(port.read(2048))
-        if b"Forwarding" in data:
-            return
-    raise TimeoutError("Betaflight did not confirm passthrough")
+    cli_response(port, f"serialpassthrough {target} 115200 rxtx".encode(), forwarding=True)
 
 
 def _setting_number(key, text):
@@ -758,15 +758,16 @@ def select_camera(client, args, log):
 
 def run_device(args, log=print, entered=lambda: None, cancelled=lambda: False):
     import serial
+    action = args.action
     # A bad local file or empty edit must not put the FC into passthrough.
-    if args.action == "update":
+    if action == "update":
         package = load_package(args.file)
-    elif args.action == "settings":
+    elif action == "settings":
         changes = _settings_changes(args)
-    elif args.action == "osd":
+    elif action == "osd":
         rows = args.rows if hasattr(args, "rows") else json.loads(Path(args.file).read_text(encoding="utf-8"))
         encode_layout(rows)
-    elif args.action == "reset" and not args.confirm:
+    elif action == "reset" and not args.confirm:
         raise ValueError("Reset deletes pairing data; pass --confirm to proceed")
     port = serial.Serial(port=None, baudrate=115200, timeout=.1, write_timeout=3)
     port.dtr = False
@@ -781,55 +782,54 @@ def run_device(args, log=print, entered=lambda: None, cancelled=lambda: False):
         entered()
         value = client.info(hello=True)
         connected = True
-        if args.action != "info":
+        if action != "info":
             log(json.dumps(value, indent=2))
-        if args.action == "camera":
+        if action == "camera":
             choice = CAMERAS[args.camera]
             if choice == CAMERAS["nano"] and value.get("nano_capable") != 1:
                 raise ValueError("Update QuadREC firmware to select DJI Osmo Nano")
             client.request(SET_CAMERA, bytes([choice]))
             value = client.reboot(camera=choice)
-        elif args.action in ("scan", "pair") and (value.get("telemetry", {}).get("picker_version") == 1
-                                                or args.action == "scan" or getattr(args, "address", None) is not None):
-            if value.get("telemetry", {}).get("picker_version") != 1:
+        elif action in ("scan", "pair"):
+            picker = value.get("telemetry", {}).get("picker_version") == 1
+            if not picker and (action == "scan" or getattr(args, "address", None) is not None):
                 raise ValueError("Update QuadREC firmware to select a specific camera")
             if hasattr(args, "camera") and value.get("camera") != CAMERAS[args.camera]:
                 raise ValueError("Save the selected camera and restart before pairing")
-            value = select_camera(client, args, log) or value
-        elif args.action == "pair":
-            if hasattr(args, "camera") and value.get("camera") != CAMERAS[args.camera]:
-                raise ValueError("Save the selected camera and restart before pairing")
-            if value.get("camera") == CAMERAS["gopro"] and not getattr(args, "confirm", False):
-                raise ValueError("A new GoPro search clears the saved pairing and Bluetooth bond. Use pair --confirm to proceed.")
-            client.request(PAIR)
-            # DJI may spend 30s scanning, 30s discovering GATT and 30s awaiting approval.
-            deadline = time.monotonic() + 120
-            while time.monotonic() < deadline:
-                time.sleep(1)
-                value = client.info()
-                if value.get("profile_save_error") and not value["command_pending"] and value["phase"] in (7, 11):
-                    raise ValueError("Camera profile not saved. Check storage and verify the camera after restart.")
-                if value["phase"] == 7 and not value["command_pending"]:  # CAMERA_PHASE_READY
-                    break
-                log(json.dumps(value))
+            if picker:
+                value = select_camera(client, args, log) or value
             else:
-                raise TimeoutError("Pairing not confirmed; check the camera approval screen and device status")
-        elif args.action == "uart-direction":
+                if value.get("camera") == CAMERAS["gopro"] and not getattr(args, "confirm", False):
+                    raise ValueError("A new GoPro search clears the saved pairing and Bluetooth bond. Use pair --confirm to proceed.")
+                client.request(PAIR)
+                # DJI may spend 30s scanning, 30s discovering GATT and 30s awaiting approval.
+                deadline = time.monotonic() + 120
+                while time.monotonic() < deadline:
+                    time.sleep(1)
+                    value = client.info()
+                    if value.get("profile_save_error") and not value["command_pending"] and value["phase"] in (7, 11):
+                        raise ValueError(PROFILE_ERROR)
+                    if value["phase"] == 7 and not value["command_pending"]:  # CAMERA_PHASE_READY
+                        break
+                    log(json.dumps(value))
+                else:
+                    raise TimeoutError("Pairing not confirmed; check the camera approval screen and device status")
+        elif action == "uart-direction":
             value = set_uart_direction(client, value, args.direction)
             log("UART direction saved. Power-cycle to apply. Use module Wi-Fi to restore Auto if passthrough fails.")
-        elif args.action == "dji-wake":
+        elif action == "dji-wake":
             value = set_dji_wake(client, value, args.peer.upper(), args.wake == "on")
-        elif args.action == "settings":
+        elif action == "settings":
             value = client.set_settings(**changes)
-        elif args.action == "link-pause":
+        elif action == "link-pause":
             value = client.set_settings(link_paused=args.pause == "on")
-        elif args.action == "osd":
+        elif action == "osd":
             value = client.set_layout(rows)
-        elif args.action == "reset":
+        elif action == "reset":
             value = client.reset_device(1 if args.scope == "pairings" else 2)
-        elif args.action == "update":
+        elif action == "update":
             value = client.update(*package, progress=log, cancelled=cancelled)
-        if args.action != "scan":
+        if action != "scan":
             log(json.dumps(value, indent=2))
         log("Completed. Power-cycle the flight controller to leave passthrough and restore normal control.")
     finally:
@@ -904,8 +904,13 @@ def gui():
     last_info = {}
     ttk.Label(frame, text="Read status before saving. Link Pause lets your phone connect to the camera after restart. Pairing is kept.").pack(anchor="w")
     nearby_row = ttk.Frame(frame); nearby_row.pack(fill="x")
-    scan_button = ttk.Button(nearby_row, text="Scan nearby", command=lambda: start("scan"))
-    scan_button.pack(side="left", padx=3)
+
+    def action_button(parent, label, action):
+        button = ttk.Button(parent, text=label, command=lambda: start(action))
+        button.pack(side="left", padx=3)
+        return button
+
+    scan_button = action_button(nearby_row, "Scan nearby", "scan")
     peers = ttk.Combobox(nearby_row, state="readonly", width=58)
     peers.pack(side="left", padx=4)
     candidates = []
@@ -936,10 +941,9 @@ def gui():
         # A reply belongs to the connection that started the worker. Keep that
         # connection immutable until all its queued replies have been consumed.
         busy = active_action is not None
-        for widget in (port, uart, direct_toggle):
+        for widget in (port, uart, direct_toggle, scan_button):
             widget.configure(state="disabled" if busy else "normal")
         camera.configure(state="disabled" if busy else "readonly")
-        scan_button.configure(state="disabled" if busy else "normal")
         peers.configure(state="disabled" if busy or not candidates else "readonly")
         for key, field in fields.items():
             state = "normal" if key in NUMERIC_LIMITS else "readonly"
@@ -1064,17 +1068,15 @@ def gui():
 
     for label, action in [("Read status", "info"), ("Save camera & restart", "camera"),
                           ("Pair camera", "pair"), ("Update firmware", "update")]:
-        ttk.Button(buttons, text=label, command=lambda a=action: start(a)).pack(side="left", padx=3)
-    wake_button = ttk.Button(buttons, text="Enable DJI wake", command=lambda: start("dji-wake"))
-    wake_button.pack(side="left", padx=3)
+        action_button(buttons, label, action)
+    wake_button = action_button(buttons, "Enable DJI wake", "dji-wake")
     cancel_button = ttk.Button(buttons, text="Cancel update", command=cancel.set)
     cancel_button.pack(side="left", padx=3)
     settings_buttons = ttk.Frame(frame); settings_buttons.pack(fill="x", pady=6, before=output)
-    direction_button = ttk.Button(settings_buttons, text="UART direction", command=lambda: start("uart-direction"))
-    direction_button.pack(side="left", padx=3)
+    direction_button = action_button(settings_buttons, "UART direction", "uart-direction")
     for label, action in [("Save settings & restart", "settings"), ("Pause camera link", "pause"),
                           ("Resume camera link", "resume")]:
-        ttk.Button(settings_buttons, text=label, command=lambda a=action: start(a)).pack(side="left", padx=3)
+        action_button(settings_buttons, label, action)
 
     def edit_layout():
         if last_info.get("osd_layout_version") != 1:
@@ -1118,8 +1120,8 @@ def gui():
     ttk.Button(settings_buttons, text="Edit OSD", command=edit_layout).pack(side="left", padx=3)
     ttk.Button(settings_buttons, text="Export diagnostics", command=export_diagnostics).pack(side="left", padx=3)
     reset_buttons = ttk.Frame(frame); reset_buttons.pack(fill="x", before=output, pady=4)
-    ttk.Button(reset_buttons, text="Remove all camera pairings", command=lambda: start("reset-pairings")).pack(side="left", padx=3)
-    ttk.Button(reset_buttons, text="Factory reset", command=lambda: start("reset-factory")).pack(side="left", padx=3)
+    action_button(reset_buttons, "Remove all camera pairings", "reset-pairings")
+    action_button(reset_buttons, "Factory reset", "reset-factory")
 
     def display_status(value):
         nonlocal last_info

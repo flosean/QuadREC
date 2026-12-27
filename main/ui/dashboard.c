@@ -21,18 +21,11 @@ static lv_obj_t *create_label(lv_obj_t *parent, int y, const lv_font_t *font, ui
     return label;
 }
 
-static void format_duration(uint32_t seconds, char *output, size_t output_size)
+static void format_duration(uint32_t seconds, char output[16])
 {
-    uint32_t hours = seconds / 3600;
-    uint32_t minutes = (seconds % 3600) / 60;
-    uint32_t secs = seconds % 60;
-    if (hours > 0) {
-        snprintf(output, output_size, "%lu:%02lu:%02lu",
-                 (unsigned long)hours, (unsigned long)minutes, (unsigned long)secs);
-    } else {
-        snprintf(output, output_size, "%02lu:%02lu",
-                 (unsigned long)minutes, (unsigned long)secs);
-    }
+    unsigned long h = seconds / 3600, m = seconds / 60 % 60, sec = seconds % 60;
+    if (h) snprintf(output, 16, "%lu:%02lu:%02lu", h, m, sec);
+    else snprintf(output, 16, "%02lu:%02lu", m, sec);
 }
 
 void dashboard_init(void)
@@ -62,83 +55,55 @@ static const char *button_hint(const camera_controller_state_t *state)
     return state->recording ? "PRESS BOOT TO STOP" : "PRESS BOOT TO RECORD";
 }
 
+static void show_connection(const char *text, uint32_t color)
+{
+    lv_label_set_text(s_connection_label, text);
+    lv_obj_set_style_text_color(s_connection_label, lv_color_hex(color), 0);
+}
+
+static const char *connected_label(const camera_controller_state_t *state)
+{
+    switch (state->protocol) {
+    case CAMERA_PROTOCOL_GOPRO: return "GOPRO CONNECTED";
+    case CAMERA_PROTOCOL_DJI_ACTION2: return "ACTION 2 BLE READY";
+    case CAMERA_PROTOCOL_DJI_NANO: return "OSMO NANO CONNECTED";
+    default: return state->snapshot.valid ? "DJI CONNECTED" : "CONNECTED - WAITING STATUS";
+    }
+}
+
 void dashboard_refresh(const camera_controller_state_t *state, bool maintenance)
 {
-    if (state == NULL) {
-        return;
-    }
+    if (!state) return;
     lv_label_set_text(s_help_label, maintenance ? "MAINTENANCE ACTIVE" : button_hint(state));
-    uint32_t connection_color = 0xFFCC66;
     if (state->phase == CAMERA_PHASE_LINK_PAUSED) {
-        lv_label_set_text(s_connection_label, "LINK PAUSE");
-        lv_obj_set_style_text_color(s_connection_label, lv_color_hex(0x7ED8FF), 0);
+        show_connection("LINK PAUSE", 0x7ED8FF);
         lv_label_set_text(s_record_label, "CAMERA LINK DISABLED");
         lv_obj_set_style_text_color(s_record_label, lv_color_hex(0xF2F5F7), 0);
         lv_label_set_text(s_spec_label, "RESUME TO CONNECT");
         lv_label_set_text(s_detail_label, "");
         return;
     }
-    switch (state->phase) {
-        case CAMERA_PHASE_RECONNECTING:
-            lv_label_set_text(s_connection_label, "CAMERA RECONNECTING...");
-            break;
-        case CAMERA_PHASE_SCANNING:
-            lv_label_set_text(s_connection_label, "SCANNING CAMERA...");
-            break;
-        case CAMERA_PHASE_VERIFYING:
-            if (state->protocol == CAMERA_PROTOCOL_GOPRO)
-                lv_label_set_text(s_connection_label, "GOPRO BLE PAIRING...");
-            else
-                lv_label_set_text_fmt(s_connection_label, "CONFIRM CODE  %04u", state->pairing_code);
-            break;
-        case CAMERA_PHASE_ACTION2_SESSION:
-            lv_label_set_text(s_connection_label, "ACTION 2 SESSION SETUP");
-            connection_color = 0x57E389;
-            break;
-        case CAMERA_PHASE_ACTION2_PAIRING:
-            lv_label_set_text(s_connection_label, "WAITING ACTION 2 PAIRING");
-            connection_color = 0x57E389;
-            break;
-        case CAMERA_PHASE_READY:
-            if (state->protocol == CAMERA_PROTOCOL_GOPRO) {
-                lv_label_set_text(s_connection_label, "GOPRO CONNECTED");
-            } else if (state->protocol == CAMERA_PROTOCOL_DJI_ACTION2) {
-                lv_label_set_text(s_connection_label, "ACTION 2 BLE READY");
-            } else if (state->protocol == CAMERA_PROTOCOL_DJI_NANO) {
-                lv_label_set_text(s_connection_label, "OSMO NANO CONNECTED");
-            } else {
-                lv_label_set_text(s_connection_label, state->snapshot.valid
-                    ? "DJI CONNECTED" : "CONNECTED - WAITING STATUS");
-            }
-            connection_color = 0x57E389;
-            break;
-        case CAMERA_PHASE_SCAN_FAILED:
-            lv_label_set_text(s_connection_label, "NO CAMERA FOUND");
-            connection_color = 0xFF6B6B;
-            break;
-        case CAMERA_PHASE_GATT_MISMATCH:
-            lv_label_set_text(s_connection_label, "BLE OK / GATT MISMATCH");
-            connection_color = 0xFF6B6B;
-            break;
-        case CAMERA_PHASE_PAIR_REJECTED:
-            lv_label_set_text(s_connection_label, "PAIRING REJECTED / TIMEOUT");
-            connection_color = 0xFF6B6B;
-            break;
-        case CAMERA_PHASE_SUBSCRIBE_FAILED:
-            lv_label_set_text(s_connection_label, "STATUS SUBSCRIBE FAILED");
-            connection_color = 0xFF6B6B;
-            break;
-        case CAMERA_PHASE_INITIALIZING:
-            lv_label_set_text(s_connection_label, "BLE INITIALIZING...");
-            break;
-        case CAMERA_PHASE_WAITING_STATUS:
-            lv_label_set_text(s_connection_label, "WAITING CAMERA STATUS...");
-            break;
-        default:
-            lv_label_set_text(s_connection_label, maintenance ? "CAMERA IDLE" : "HOLD BOOT TO PAIR");
-            break;
-    }
-    lv_obj_set_style_text_color(s_connection_label, lv_color_hex(connection_color), 0);
+    static const struct { const char *text; uint32_t color; } connection[] = {
+        [CAMERA_PHASE_INITIALIZING] = {"BLE INITIALIZING...", 0xFFCC66},
+        [CAMERA_PHASE_VERIFYING] = {"GOPRO BLE PAIRING...", 0xFFCC66},
+        [CAMERA_PHASE_SCANNING] = {"SCANNING CAMERA...", 0xFFCC66},
+        [CAMERA_PHASE_RECONNECTING] = {"CAMERA RECONNECTING...", 0xFFCC66},
+        [CAMERA_PHASE_WAITING_STATUS] = {"WAITING CAMERA STATUS...", 0xFFCC66},
+        [CAMERA_PHASE_ACTION2_SESSION] = {"ACTION 2 SESSION SETUP", 0x57E389},
+        [CAMERA_PHASE_ACTION2_PAIRING] = {"WAITING ACTION 2 PAIRING", 0x57E389},
+        [CAMERA_PHASE_SCAN_FAILED] = {"NO CAMERA FOUND", 0xFF6B6B},
+        [CAMERA_PHASE_GATT_MISMATCH] = {"BLE OK / GATT MISMATCH", 0xFF6B6B},
+        [CAMERA_PHASE_PAIR_REJECTED] = {"PAIRING REJECTED / TIMEOUT", 0xFF6B6B},
+        [CAMERA_PHASE_SUBSCRIBE_FAILED] = {"STATUS SUBSCRIBE FAILED", 0xFF6B6B},
+    };
+    unsigned phase = state->phase;
+    if (phase == CAMERA_PHASE_READY) show_connection(connected_label(state), 0x57E389);
+    else if (phase == CAMERA_PHASE_VERIFYING && state->protocol != CAMERA_PROTOCOL_GOPRO) {
+        lv_label_set_text_fmt(s_connection_label, "CONFIRM CODE  %04u", state->pairing_code);
+        lv_obj_set_style_text_color(s_connection_label, lv_color_hex(0xFFCC66), 0);
+    } else if (phase < sizeof(connection) / sizeof(connection[0]) && connection[phase].text)
+        show_connection(connection[phase].text, connection[phase].color);
+    else show_connection(maintenance ? "CAMERA IDLE" : "HOLD BOOT TO PAIR", 0xFFCC66);
 
     const char *alert = camera_alert(state);
     if (*alert || state->stop_delay_remaining) {
@@ -187,12 +152,9 @@ void dashboard_refresh(const camera_controller_state_t *state, bool maintenance)
         return;
     }
 
-    char elapsed[16];
-    char remaining[16];
-    if (state->snapshot.record_time_valid) format_duration(state->snapshot.record_time, elapsed, sizeof(elapsed));
-    else snprintf(elapsed, sizeof(elapsed), "--");
-    if (state->snapshot.remain_time_valid) format_duration(state->snapshot.remain_time, remaining, sizeof(remaining));
-    else snprintf(remaining, sizeof(remaining), "--");
+    char elapsed[16] = "--", remaining[16] = "--";
+    if (state->snapshot.record_time_valid) format_duration(state->snapshot.record_time, elapsed);
+    if (state->snapshot.remain_time_valid) format_duration(state->snapshot.remain_time, remaining);
     bool uncertain = state->snapshot.starting || state->command_pending || state->saving || !state->recording_valid;
     if (uncertain) {
         lv_label_set_text(s_record_label, state->snapshot.starting ? "REC STARTING" :
@@ -207,12 +169,10 @@ void dashboard_refresh(const camera_controller_state_t *state, bool maintenance)
                                 lv_color_hex(uncertain ? 0xFFCC66 : state->recording ? 0xFF4D5A : 0xF2F5F7), 0);
     lv_label_set_text_fmt(s_spec_label, "%s  %s",
                           state->snapshot.mode, state->snapshot.parameters_valid ? state->snapshot.parameters : "--");
-    char capacity[16], battery[8];
+    char capacity[16] = "--", battery[8] = "--";
     if (state->snapshot.remain_capacity_valid)
         snprintf(capacity, sizeof(capacity), "%luMB", (unsigned long)state->snapshot.remain_capacity);
-    else snprintf(capacity, sizeof(capacity), "--");
     if (state->battery_valid) snprintf(battery, sizeof(battery), "%u%%", state->snapshot.battery);
-    else snprintf(battery, sizeof(battery), "--");
     if (state->protocol == CAMERA_PROTOCOL_DJI_ACTION2) {
         char total[16] = "--";
         if (state->snapshot.total_capacity_valid)

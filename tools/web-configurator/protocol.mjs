@@ -82,9 +82,17 @@ export function decodeControl(raw) {
     auto_stop: !!(raw & (1 << 9)), low_remaining_seconds: (raw >>> 10) & 4095, heads_up_warnings: !!(raw & (1 << 22)) };
   encodeControl(s); return s;
 }
-const hex = bytes => [...bytes].map(v => v.toString(16).padStart(2, '0')).join('');
+export const savedSettings = info => decodeSettings(info.saved_settings_raw ?? info.settings_raw);
+export const savedControl = info => decodeControl(info.saved_control_raw ?? info.control_raw);
+const validDirection = n => [0, 1, 2].includes(n);
+export const supportsDirection = d => validDirection(d?.uart_direction) && validDirection(d?.saved_uart_direction);
+export function hasWakePeer({wake_peer: peer, profile_save_error}) {
+  return typeof peer === 'string' && /^[0-9A-F]{12}0[01]$/.test(peer) &&
+    !/^(0{12}|F{12})/.test(peer) && !profile_save_error;
+}
+export const hex = bytes => [...bytes].map(v => v.toString(16).padStart(2, '0')).join('');
 const layoutTokens = new Set(['state', 'battery', 'elapsed', 'remaining', 'format', 'space', 'mode', 'preset', 'tags', 'eis']);
-const action2Tokens = new Set(['voltage', 'bat_temp', 'current', 'total']);
+export const action2Tokens = Object.freeze(['voltage', 'bat_temp', 'current', 'total']);
 export function encodeLayout(rows, action2 = true) {
   if (!Array.isArray(rows) || rows.length !== 4) throw new Error('Provide four OSD lines.');
   const result = new Uint8Array(257); result[0] = 1;
@@ -92,7 +100,7 @@ export function encodeLayout(rows, action2 = true) {
     if (typeof row !== 'string' || row.length > 63 || /[^\x20-\x7e]/.test(row)) throw new Error('Use up to 63 printable ASCII characters per line. The OSD shows the first 16 characters after expansion.');
     let tokens = 0;
     const literal = row.replace(/\{([a-z_]+)\}/g, (token, name) => {
-      if (action2Tokens.has(name)) {
+      if (action2Tokens.includes(name)) {
         if (!action2) throw new Error(`Update the firmware to use the OSD field ${token}.`);
       } else if (!layoutTokens.has(name)) return token;
       tokens++; return '';
@@ -193,12 +201,15 @@ export class Client {
     this.uncertain = true;
     throw new TimeoutError('No response from the device. Check power and UART settings. The last operation is unconfirmed. Wait 30 seconds before refreshing the status.');
   }
+  async requestJson(command, timeout, retries) {
+    return JSON.parse(decoder.decode(await this.request(command, undefined, timeout, retries)));
+  }
   async info(hello = false, timeout = 5000, retries = 3, { summaryOnly = false, helloTimeout = timeout } = {}) {
-    const value = JSON.parse(decoder.decode(await this.request(hello ? CMD.HELLO : CMD.INFO, undefined, hello ? helloTimeout : timeout, retries)));
+    const value = await this.requestJson(hello ? CMD.HELLO : CMD.INFO, hello ? helloTimeout : timeout, retries);
     if (value.product !== 'RotorREC' || value.protocol !== 1 || !Object.hasOwn(BOARDS, value.board)) throw new Error('Unsupported device or protocol.');
     if (summaryOnly) return value;
-    if (value.telemetry_version === 1) value.telemetry = JSON.parse(decoder.decode(await this.request(CMD.TELEMETRY, undefined, timeout, retries)));
-    if (value.diag_v === 1) value.diagnostics = JSON.parse(decoder.decode(await this.request(CMD.DIAGNOSTICS, undefined, timeout, retries)));
+    if (value.telemetry_version === 1) value.telemetry = await this.requestJson(CMD.TELEMETRY, timeout, retries);
+    if (value.diag_v === 1) value.diagnostics = await this.requestJson(CMD.DIAGNOSTICS, timeout, retries);
     if (value.osd_layout_version === 1) {
       const layouts = await this.request(CMD.OSD_LAYOUT, undefined, timeout, retries);
       if (layouts.length !== 514) throw new Error('Incomplete OSD layout response.');
@@ -207,8 +218,8 @@ export class Client {
     return value;
   }
   async setUartDirection(current, direction) {
-    if (![direction, current.diagnostics?.uart_direction, current.diagnostics?.saved_uart_direction]
-      .every(n => [0, 1, 2].includes(n))) throw new Error('UART direction unavailable or invalid.');
+    if (!validDirection(direction) || !supportsDirection(current.diagnostics))
+      throw new Error('UART direction unavailable or invalid.');
     await this.request(CMD.UART_DIRECTION, Uint8Array.of(direction));
     const saved = await this.info();
     if (saved.diagnostics?.saved_uart_direction !== direction ||
@@ -219,8 +230,7 @@ export class Client {
   async setDjiWake(current, enabled) {
     const peer = current.wake_peer;
     if (current.camera !== 1 || ![0, 1].includes(current.dji_wake) ||
-        typeof enabled !== 'boolean' || typeof peer !== 'string' || !/^[0-9A-F]{12}0[01]$/.test(peer) ||
-        /^(0{12}|F{12})/.test(peer) || current.profile_save_error)
+        typeof enabled !== 'boolean' || !hasWakePeer(current))
       throw new Error('Pair and save a DJI R SDK camera on supported firmware first.');
     await this.request(CMD.DJI_WAKE, Uint8Array.of(Number(enabled), ...peer.match(/../g).map(b => parseInt(b, 16))));
     const saved = await this.info();
@@ -229,7 +239,7 @@ export class Client {
     return saved;
   }
   async nearby() {
-    const list = JSON.parse(decoder.decode(await this.request(CMD.NEARBY)));
+    const list = await this.requestJson(CMD.NEARBY);
     if (!Number.isInteger(list.id) || list.id < 1 || list.id > 0xffffffff ||
         !Array.isArray(list.cameras) || list.cameras.length > 8 ||
         list.cameras.some(c => !/^(?:[0-9A-F]{2}:){5}[0-9A-F]{2}$/.test(c.address) ||
@@ -242,8 +252,12 @@ export class Client {
       throw new Error('Choose a camera from the current scan.');
     await this.request(CMD.CHOOSE, join(u32(list.id), Uint8Array.of(index)));
   }
+  async requestReboot() {
+    try { await this.request(CMD.REBOOT, undefined, 1000, 1); }
+    catch (error) { if (!(error instanceof TimeoutError)) throw error; }
+  }
   async reboot(expected = {}) {
-    try { await this.request(CMD.REBOOT, undefined, 1000, 1); } catch (error) { if (!(error instanceof TimeoutError)) throw error; }
+    await this.requestReboot();
     return this.waitForBoot(expected);
   }
   async waitForBoot(expected = {}) {
@@ -283,8 +297,7 @@ export class Client {
     if ((await this.info()).reset_pending !== scope) throw new Error('The reset request was not saved. Refresh the device status.');
     if (scope === 2 && current.wifi_active) {
       // Factory reset removes AP credentials. This connection cannot verify the next boot.
-      try { await this.request(CMD.REBOOT, undefined, 1000, 1); }
-      catch (error) { if (!(error instanceof TimeoutError)) throw error; }
+      await this.requestReboot();
       return null;
     }
     const value = await this.reboot({reset_pending: 0, storage_error: 0});
@@ -296,10 +309,10 @@ export class Client {
     // INFO includes both saved settings words and all capability flags.
     const current = await this.info(false, 5000, 3, { summaryOnly: true });
     const extended = current.control_raw !== undefined;
-    const extra = extended ? decodeControl(current.saved_control_raw ?? current.control_raw) : {};
+    const extra = extended ? savedControl(current) : {};
     const keys = [...Object.keys(decodeSettings(current.settings_raw)), ...Object.keys(extra)];
     if (Object.keys(changes).some(key => !keys.includes(key))) throw new Error('This firmware does not support the selected settings. Update the firmware first.');
-    const value = { ...decodeSettings(current.saved_settings_raw ?? current.settings_raw), ...extra, ...changes };
+    const value = { ...savedSettings(current), ...extra, ...changes };
     if ((value.hilight_user || !value.gopro_auto_wake) && current.gopro_controls !== 1) throw new Error('Update the firmware to enable GoPro controls.');
     if (current.action2_controls !== 1 && (Object.hasOwn(changes, 'action2_auto_video') || value.action2_auto_video))
       throw new Error('Update the firmware to enable automatic video mode on Action 2.');
@@ -322,7 +335,7 @@ export class Client {
     try {
       const saved = await this.info();
       if (JSON.stringify(saved.saved_osd_layout) !== JSON.stringify(rows)) throw new Error('The saved OSD layout differs from the requested layout.');
-      const changeCount = lines !== undefined && decodeSettings(saved.saved_settings_raw ?? saved.settings_raw).osd_lines !== lines;
+      const changeCount = lines !== undefined && savedSettings(saved).osd_lines !== lines;
       const value = changeCount ? await this.setSettings({osd_lines: lines}) : await this.reboot();
       if (JSON.stringify(value.osd_layout) !== JSON.stringify(rows)) throw new Error('The OSD layout differs after restart.');
       if (lines !== undefined && decodeSettings(value.settings_raw).osd_lines !== lines)
@@ -399,13 +412,20 @@ function checkedUart(port) {
 export function selectUart(text, requested = '') {
   return checkedUart(mspPort(text, requested));
 }
-async function cliResponse(port, command) {
+const cliDecoder = new TextDecoder();
+async function cliResponse(port, command, forwarding = false) {
   await port.write(encoder.encode(`${command}\r\n`)); let text = ''; const deadline = performance.now() + 3000;
   while (performance.now() < deadline) {
-    const bytes = await port.read(100); text += new TextDecoder().decode(bytes);
+    const bytes = await port.read(100); text += cliDecoder.decode(bytes);
+    if (forwarding) {
+      if (text.includes('Forwarding')) return;
+      if (text.length > 65536) break;
+      continue;
+    }
     if (text.length > 65536) throw new Error('CLI response too long.');
     if (!bytes.length && /(?:^|\r?\n)# $/.test(text)) return text;
   }
+  if (forwarding) throw new TimeoutError('Betaflight did not confirm passthrough. If it is active, select “Already in passthrough mode” and reconnect.');
   throw new TimeoutError('No response from the Betaflight CLI. Close Betaflight Configurator. If passthrough is active, select “Already in passthrough mode”.');
 }
 export async function enterPassthrough(port, requested = '', log = () => {}) {
@@ -418,7 +438,7 @@ export async function enterPassthrough(port, requested = '', log = () => {}) {
   while (performance.now() < entryDeadline) {
     const chunk = await port.read(Math.max(1, entryDeadline - performance.now()));
     if (!chunk.length) break;
-    banner += new TextDecoder().decode(chunk);
+    banner += cliDecoder.decode(chunk);
     if (banner.length > 65536) throw new Error('CLI response too long.');
     if (/(?:^|\n)(?:Entering CLI Mode[^\n]*|CLI\r?)\n/.test(banner) && /\n# $/.test(banner)) break;
   }
@@ -435,8 +455,6 @@ export async function enterPassthrough(port, requested = '', log = () => {}) {
   }
   const uart = checkedUart(selected);
   log(`Betaflight detected. Enabling passthrough on UART${uart}.`);
-  await port.write(encoder.encode(`serialpassthrough ${selected.target} 115200 rxtx\r\n`));
-  let text = ''; const deadline = performance.now() + 3000;
-  while (performance.now() < deadline) { text += new TextDecoder().decode(await port.read(100)); if (text.includes('Forwarding')) return uart; if (text.length > 65536) break; }
-  throw new TimeoutError('Betaflight did not confirm passthrough. If it is active, select “Already in passthrough mode” and reconnect.');
+  await cliResponse(port, `serialpassthrough ${selected.target} 115200 rxtx`, true);
+  return uart;
 }
