@@ -76,7 +76,8 @@ static bool listen_hello(int rx, uint8_t hello[20])
 {
     if (uart_set_pin(BF_UART, UART_PIN_NO_CHANGE, rx, UART_PIN_NO_CHANGE, UART_PIN_NO_CHANGE) != ESP_OK ||
         uart_flush_input(BF_UART) != ESP_OK) return false;
-    rr_parser_t parser = {0};
+    rr_parser_t parser;
+    parser.used = parser.expected = 0;
     rr_packet_t packet;
     uint32_t start = now_ms();
     /* Stagger the two receive windows against 5 s HELLO retries. */
@@ -143,7 +144,8 @@ static bool exchange(uint16_t command, const uint8_t *frame, size_t length, msp_
 {
     if (management_active() || !command_allowed(command) || length == 0) return false;
     if (uart_write_bytes(BF_UART, frame, length) != (int)length) return false;
-    msp_v2_parser_t parser = {0};
+    msp_v2_parser_t parser;
+    msp_v2_parser_reset(&parser);
     uint32_t start = now_ms();
     while ((uint32_t)(now_ms() - start) < BF_RESPONSE_MS) {
         uint8_t data[64];

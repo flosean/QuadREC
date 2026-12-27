@@ -16,7 +16,7 @@ For a blank ESP32, version 1.0 or recovery, use the [online installer via ESP32 
 
 Remove the propellers, keep the flight controller (FC) disarmed and wait for the camera to finish saving. In Betaflight Configurator, enable MSP at 115200 on the UART wired to QuadREC. Close Betaflight Configurator and any serial monitor. Check that QuadREC has power. Some FCs leave peripherals unpowered when connected by USB.
 
-Open the [online configurator](https://flosean.github.io/QuadREC/) in Chrome or Edge. For offline use, extract the [desktop ZIP](https://github.com/flosean/QuadREC/releases/download/v1.5.3/QuadREC-1.5.3-configurator.zip) and open its **index.html** in Chrome or Edge. Keep **bf-setup.html** beside it. You can build the ZIP and the two standalone pages with `python tools/build_configurator.py` from this checkout. The output is in `build-configurator/`. Never use this ZIP as a firmware update.
+Open the [online configurator](https://flosean.github.io/QuadREC/) in Chrome or Edge. For offline use, extract the [desktop ZIP](https://github.com/flosean/QuadREC/releases/download/v1.5.4/QuadREC-1.5.4-configurator.zip) and open its **index.html** in Chrome or Edge. Keep **bf-setup.html** beside it. You can build the ZIP and the two standalone pages with `python tools/build_configurator.py` from this checkout. The output is in `build-configurator/`. Never use this ZIP as a firmware update.
 
 For the unbundled source files, start a local server with Python 3 from the repository root.
 
@@ -89,7 +89,7 @@ The Action 2 temperature reading comes from the battery sensor. It cannot tell y
 
 ## Module UART direction
 
-On 1.5.3, leave **Device → Module → Wiring guide** on **Auto** unless both lines stay high and detection fails. Save your Wi-Fi details first. Check the [board pin table](../../docs/betaflight-setup.md#automatic-uart-direction) before choosing **Standard** or **Reversed**. Select **Save direction**, check the next startup setting, exit setup and power-cycle. If passthrough stops working, enter Wi-Fi with BOOT and restore Auto. This selection only affects the two module signal pins.
+On 1.5.4, leave **Device → Module → Wiring guide** on **Auto** unless both lines stay high and detection fails. Save your Wi-Fi details first. Check the [board pin table](../../docs/betaflight-setup.md#automatic-uart-direction) before choosing **Standard** or **Reversed**. Select **Save direction**, check the next startup setting, exit setup and power-cycle. If passthrough stops working, enter Wi-Fi with BOOT and restore Auto. This selection only affects the two module signal pins.
 
 For DJI R SDK, read **Tools → Control history** over USB to see startup broadcast count, wake result and status recovery separately. Entering Wi-Fi starts a new boot with the camera link off.
 

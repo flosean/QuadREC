@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.5.4](https://github.com/flosean/QuadREC/releases/tag/v1.5.4) - 2026-12-27
+
+- Reduce static RAM use by sharing buffers for sequential GoPro exchanges and management requests. Keep the same payload limits and queue depth.
+- Process DJI, Betaflight and management packets with fewer copies and repeated checks. Skip unchanged C6 display updates.
+- Improve fragmented and batched serial reads in the web configurator and Python manager. Wiring, saved settings and recording controls stay the same.
+- See the [verification log](docs/verification-status.md#2026-12-27-release-154) for measurements and hardware checks.
+
 ## [1.5.3](https://github.com/flosean/QuadREC/releases/tag/v1.5.3) - 2026-12-27
 
 - Simplify Bluetooth operations, camera packet processing and the C6 display driver. The pairing format, UART pin assignments and recording controls stay the same.

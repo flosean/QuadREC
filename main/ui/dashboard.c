@@ -1,6 +1,7 @@
 #include "dashboard.h"
 
 #include <stdio.h>
+#include <string.h>
 
 #include "lvgl.h"
 
@@ -9,6 +10,8 @@ static lv_obj_t *s_record_label;
 static lv_obj_t *s_spec_label;
 static lv_obj_t *s_detail_label;
 static lv_obj_t *s_help_label;
+static bool s_rendered, s_maintenance;
+static camera_controller_state_t s_rendered_state;
 
 static lv_obj_t *create_label(lv_obj_t *parent, int y, const lv_font_t *font, uint32_t color)
 {
@@ -30,6 +33,7 @@ static void format_duration(uint32_t seconds, char output[16])
 
 void dashboard_init(void)
 {
+    s_rendered = false;
     lv_obj_t *screen = lv_scr_act();
     lv_obj_clean(screen);
     lv_obj_set_style_bg_color(screen, lv_color_hex(0x071018), 0);
@@ -74,6 +78,14 @@ static const char *connected_label(const camera_controller_state_t *state)
 void dashboard_refresh(const camera_controller_state_t *state, bool maintenance)
 {
     if (!state) return;
+    /* Every label depends only on these inputs. Keep servicing LVGL on
+     * every tick, but avoid reallocating text and invalidating unchanged
+     * labels. A difference in padding can only trigger an extra redraw. */
+    if (s_rendered && maintenance == s_maintenance &&
+        !memcmp(&s_rendered_state, state, sizeof(*state))) return;
+    memcpy(&s_rendered_state, state, sizeof(*state));
+    s_maintenance = maintenance;
+    s_rendered = true;
     lv_label_set_text(s_help_label, maintenance ? "MAINTENANCE ACTIVE" : button_hint(state));
     if (state->phase == CAMERA_PHASE_LINK_PAUSED) {
         show_connection("LINK PAUSE", 0x7ED8FF);
@@ -186,6 +198,7 @@ void dashboard_refresh(const camera_controller_state_t *state, bool maintenance)
 
 void dashboard_wifi(const char *ssid, const char *password)
 {
+    s_rendered = false;
     lv_label_set_text(s_connection_label, "GROUND WIFI SETUP");
     lv_label_set_text(s_record_label, ssid);
     lv_label_set_text_fmt(s_spec_label, "PASSWORD: %s", password);

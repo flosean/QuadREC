@@ -222,6 +222,22 @@ test('Python wire golden fixtures, fragmented/corrupt frames and noise', () => {
   assert.equal(packets.length, 1); assert.equal(packets[0].sequence, 19); assert.equal(packets[0].session, 42);
   assert.throws(() => encode(1, 2, 3, new Uint8Array(1041)));
 });
+test('parser keeps split headers, owns payloads and handles batches over one frame', () => {
+  const full = encode(CMD.DATA, 7, 4, new Uint8Array(1040).fill(37));
+  for (const n of [1, 2, 3, 16, full.length - 1]) {
+    const parser = new Parser();
+    const first = join(new Uint8Array(4096), full.subarray(0, n));
+    assert.deepEqual(parser.feed(first), []);
+    first.fill(0);
+    const rest = join(full.subarray(n), full, full.subarray(0, n));
+    const replies = parser.feed(rest);
+    rest.fill(0);
+    assert.equal(replies.length, 2);
+    assert.equal(parser.feed(full.subarray(n)).length, 1);
+    parser.feed(new Uint8Array(full.length - 1).fill(82));
+    for (const reply of replies) assert.deepEqual(reply.payload, full.slice(16, -4));
+  }
+});
 test('settings roundtrip, old ownership retained, corrupt values rejected', () => {
   const defaults = { action2_auto_video: false, gopro_auto_wake: true, hilight_user: 0, user_mode_id: 40, osd_lines: 2, led_percent: 5, low_battery_percent: 0, link_paused: false, owns_extra_lines: false };
   assert.equal(encodeSettings({ ...defaults, hilight_user: 2 }), 0x01200050);

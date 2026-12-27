@@ -20,7 +20,7 @@ typedef struct {
 
 typedef struct {
     uint8_t bytes[MSP_V2_MAX_PAYLOAD + 9];
-    size_t used;
+    uint16_t used, expected;
 } msp_v2_parser_t;
 
 void msp_v2_parser_reset(msp_v2_parser_t *parser);

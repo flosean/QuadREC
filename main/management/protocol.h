@@ -15,9 +15,11 @@ typedef struct {
     uint16_t length;
     uint8_t payload[RR_PAYLOAD_MAX];
 } rr_packet_t;
-typedef struct { uint8_t data[RR_FRAME_MAX]; size_t used; } rr_parser_t;
+typedef struct { uint8_t data[RR_FRAME_MAX]; uint16_t used, expected; } rr_parser_t;
 uint32_t rr_u32(const uint8_t *p);
 void rr_put32(uint8_t *p, uint32_t n);
 uint32_t rr_crc32(const uint8_t *data, size_t length);
 size_t rr_encode(const rr_packet_t *packet, uint8_t *out);
+/* Exactly one complete frame, with no leading noise or trailing bytes. */
+bool rr_decode(const uint8_t *wire, size_t size, rr_packet_t *packet);
 bool rr_feed(rr_parser_t *parser, uint8_t byte, rr_packet_t *packet);

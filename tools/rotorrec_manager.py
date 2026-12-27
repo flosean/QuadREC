@@ -310,9 +310,15 @@ class Parser:
         self.buffer.extend(data)
         packets = []
         while self.buffer:
-            if not MAGIC.startswith(self.buffer[:min(4, len(self.buffer))]):
-                del self.buffer[0]
-                continue
+            if not self.buffer.startswith(MAGIC):
+                start = self.buffer.find(MAGIC, 1)
+                if start < 0:
+                    # Keep only a possible split header for the next read.
+                    del self.buffer[:-3]
+                    while self.buffer and not MAGIC.startswith(self.buffer):
+                        del self.buffer[0]
+                    break
+                del self.buffer[:start]
             if len(self.buffer) < HEADER.size:
                 break
             _, version, command, session, sequence, length = HEADER.unpack_from(self.buffer)

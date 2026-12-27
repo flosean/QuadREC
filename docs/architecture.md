@@ -51,7 +51,7 @@ C3 builds exclude display dependencies. The C3-Zero wrapper delegates to the `c3
 - Uses ESP-IDF Bluedroid directly; no DJI transport or pairing frames are reused.
 - BLE callbacks copy events into a bounded queue. A single worker owns discovery, subscriptions, ordered request/response transactions, polling and reconnection. Queue overflow invalidates the session.
 - Uses the official service/characteristic UUIDs, BLE bonding, hardware-readiness query, API-version query, third-party identification and protobuf pairing completion.
-- Reassembles bounded response packets per characteristic; validates complete status TLVs before publishing a snapshot under a lock.
+- The worker accepts replies only from the active connection and characteristic. It uses one bounded reassembly buffer for sequential requests and validates complete status TLVs before publishing a snapshot under a lock.
 - The shutter request is nonblocking to BOOT/Betaflight. It is sent once, with acknowledgement and subsequent actual-state confirmation. A timeout reconnects instead of blindly retrying.
 - Selects [one-byte or two-byte IDs](gopro.md#automatic-id-width-selection) from camera capabilities. The GENERAL group requires an explicit video, looping or slo-mo flatmode. Stale status blocks the shutter.
 - Saves the selected camera in a separate NVS namespace. Long BOOT hold clears that profile and its bond before discovery. Normal reconnection retains bonding and restores notifications.

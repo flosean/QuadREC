@@ -206,6 +206,39 @@ static void reset(void)
     request = (rr_packet_t){.command = RR_HELLO, .session = 123};
     assert(transact() == ESP_OK && management_active());
 }
+static const uint8_t *wifi_reply;
+static size_t wifi_size;
+static void capture_wifi(const uint8_t *wire, size_t size)
+{
+    wifi_reply = wire;
+    wifi_size = size;
+}
+static void wifi_packet_test(void)
+{
+    reset();
+    wifi_active = true;
+    management_set_reply_writer(capture_wifi);
+    command(RR_INFO);
+    management_wifi_packet(&request);
+    rr_packet_t decoded;
+    assert(rr_decode(wifi_reply, wifi_size, &decoded) && decoded.length > 4);
+    uint8_t original[RR_FRAME_MAX];
+    size_t size = wifi_size;
+    memcpy(original, wifi_reply, size);
+    wifi_size = 0;
+    management_wifi_packet(&request);
+    assert(wifi_size == size && !memcmp(original, wifi_reply, size));
+    wifi_size = 0;
+    request.length = 1; // Same sequence but different content is stale.
+    management_wifi_packet(&request);
+    assert(!wifi_size);
+    command(RR_PAIR); // Not permitted during Wi-Fi setup.
+    management_wifi_packet(&request);
+    assert(wifi_size == 24 && rr_decode(wifi_reply, wifi_size, &decoded));
+    assert(decoded.sequence == request.sequence && rr_u32(decoded.payload) == ESP_ERR_INVALID_STATE);
+    assert(!pairs);
+    reset();
+}
 static void picker_tests(void)
 {
     reset();
@@ -786,16 +819,21 @@ int main(void)
     saved_dir = UINT32_MAX; reset(); assert(!management_uart_direction()); saved_dir = 0;
     wake_settings_test();
     picker_tests();
+    wifi_packet_test();
     _Static_assert(sizeof(esp_app_desc_t) == 256, "app descriptor layout");
     assert(rr_crc32((const uint8_t *)"123456789", 9) == 0xcbf43926);
     rr_packet_t packet = {.command = RR_DATA, .session = 77, .sequence = 42, .length = RR_PAYLOAD_MAX};
     for (size_t i = 0; i < sizeof(packet.payload); ++i) packet.payload[i] = (uint8_t)i;
     uint8_t wire[RR_FRAME_MAX]; size_t length = rr_encode(&packet, wire);
     rr_parser_t parser = {0}; rr_packet_t decoded = {0};
+    assert(rr_decode(wire, length, &decoded) && decoded.length == RR_PAYLOAD_MAX &&
+           !memcmp(decoded.payload, packet.payload, RR_PAYLOAD_MAX));
+    assert(!rr_decode(wire, length - 1, &decoded));
     for (size_t i = 0; i < length; ++i) assert(rr_feed(&parser, wire[i], &decoded) == (i == length - 1));
     assert(decoded.session == 77 && decoded.length == RR_PAYLOAD_MAX &&
            !memcmp(decoded.payload, packet.payload, RR_PAYLOAD_MAX));
     wire[length - 1] ^= 1;
+    assert(!rr_decode(wire, length, &decoded));
     for (size_t i = 0; i < length; ++i) assert(!rr_feed(&parser, wire[i], &decoded));
     uint32_t random = 1;
     for (unsigned i = 0; i < 1000000; ++i) {

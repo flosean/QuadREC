@@ -12,12 +12,20 @@ static uint8_t frame_crc(const uint8_t *frame, size_t length)
 
 void msp_v2_parser_reset(msp_v2_parser_t *parser)
 {
-    parser->used = 0;
+    parser->used = parser->expected = 0;
 }
 
 bool msp_v2_parser_feed(msp_v2_parser_t *parser, uint8_t byte, msp_v2_reply_t *reply)
 {
+    if (!parser->used) {
+        if (byte != '$') return false;
+        parser->bytes[parser->used++] = byte;
+        parser->expected = 0;
+        return false;
+    }
     parser->bytes[parser->used++] = byte;
+    if (parser->used < parser->expected) return false;
+    parser->expected = 0;
     while (parser->used != 0) {
         uint8_t *b = parser->bytes;
         bool bad = b[0] != '$' || (parser->used >= 2 && b[1] != 'X') ||
@@ -25,19 +33,25 @@ bool msp_v2_parser_feed(msp_v2_parser_t *parser, uint8_t byte, msp_v2_reply_t *r
             (parser->used >= 4 && b[3] != 0);
         size_t length = parser->used >= 8 ? b[6] | ((size_t)b[7] << 8) : 0;
         bad |= length > MSP_V2_MAX_PAYLOAD;
-        if (!bad && parser->used < 9 + length) return false;
+        if (!bad && parser->used < 9 + length) {
+            /* Bytes 4..7 are command and length, with no prefix checks. */
+            if (parser->used >= 4) parser->expected = parser->used < 8 ? 8 : (uint16_t)(9 + length);
+            return false;
+        }
         if (!bad && frame_crc(b, length) == b[8 + length]) {
             reply->command = b[4] | ((uint16_t)b[5] << 8);
             reply->length = (uint16_t)length;
             reply->error = b[2] == '!';
             memcpy(reply->payload, b + 8, length);
-            parser->used -= length + 9;
-            memmove(b, b + length + 9, parser->used);
+            parser->used -= (uint16_t)(length + 9);
+            if (parser->used) memmove(b, b + length + 9, parser->used);
             return true;
         }
         /* Slide past noise, corrupt CRCs and oversized headers without allocating. */
-        --parser->used;
-        memmove(b, b + 1, parser->used);
+        const uint8_t *next = memchr(b + 1, '$', parser->used - 1);
+        if (!next) { parser->used = 0; return false; }
+        parser->used -= (uint16_t)(next - b);
+        memmove(b, next, parser->used);
     }
     return false;
 }

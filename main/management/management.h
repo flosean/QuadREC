@@ -39,6 +39,9 @@ void management_observe_uart(int tx, int rx, bool swapped, bool msp);
 bool management_ground_allowed(void);
 void management_button_wifi(void);
 /* Wi-Fi boot has a dedicated serialized owner; normal boots retain the UART owner. */
+/* Called with a validated HTTP frame under the Wi-Fi management lock.
+ * Encoded reply storage remains valid until the next management packet. */
+void management_wifi_packet(const rr_packet_t *packet);
 void management_set_reply_writer(void (*writer)(const uint8_t *, size_t));
 void management_schedule_restart(void);
 esp_err_t management_leave_wifi(void);

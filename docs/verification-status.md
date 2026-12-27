@@ -1,6 +1,25 @@
 # QuadREC verification status
 
-Updated 2026-12-27. [QuadREC 1.5.3](https://github.com/flosean/QuadREC/releases/tag/v1.5.3) has passed software tests. Hardware verification is incomplete.
+Updated 2026-12-27. [QuadREC 1.5.4](https://github.com/flosean/QuadREC/releases/tag/v1.5.4) has passed software tests. Hardware verification is incomplete.
+
+## 2026-12-27 Release 1.5.4
+
+Compared with 1.5.3, static DRAM fell from 63,484 to 55,180 bytes on the C3-Zero and from 129,184 to 121,048 bytes on the C6-LCD. The application images grew by 1,024 and 1,136 bytes respectively. These figures come from the linked firmware. Peak heap use and timing on physical boards remain unmeasured.
+
+- In RISC-V emulation on both targets, a complete 14-byte DJI DUML frame took 347 instructions instead of 492. An MSP reply with a 32-byte payload took 2,211 instead of 2,994. The measurements cover packet processing only.
+- The old and new parsers gave matching results for 12,000 simulated DJI streams and 20,000 mixed management and MSP cases. All 49 simulated GoPro scenarios passed.
+- All 21 native programs, 47 Python manager tests and the GUI test passed. Tests cover Wi-Fi retry handling, short replies after long ones, fragmented reads and suppression of redundant C6 label updates.
+- Chrome and Edge each passed 120 USB checks, 104 Wi-Fi checks and 29 Betaflight checks for each of APIs 1.47, 1.48 and 1.49. Both browsers repeated the USB and Betaflight checks on the offline bundle.
+- All 83 Node tests passed with each of the 1.5.3 and 1.5.4 release catalogs. Web and Python tools from 1.5.0 through 1.5.3 completed simulated C3 and C6 transfers through the reboot request.
+
+Clean ESP-IDF v5.5.5 builds retained the 1.5.3 board configuration, partition tables and flash arguments. Mini R1 and R4 passed local builds. Each public USB package contains the same application as the corresponding update ZIP.
+
+| Board | Application bytes | Application SHA-256 |
+| --- | ---: | --- |
+| C3-Zero | 1,660,752 | `630c18502c1505a40a8258f1b949a713b0fbfc8c3c72566e31510409f42a7baa` |
+| C6-LCD | 2,130,016 | `f249c189384bbf07ab6a3bc64da8b797b7d928fc79c3c8c2705b3c6891b10eee` |
+
+Use the [release checksums](https://github.com/flosean/QuadREC/releases/download/v1.5.4/SHA256SUMS.txt) for ZIP files. Physical checks remain open for USB and Wi-Fi updates, camera pairing, recording and playback, flight controller communication, OSD and the C6 display.
 
 ## 2026-12-27 Release 1.5.3
 

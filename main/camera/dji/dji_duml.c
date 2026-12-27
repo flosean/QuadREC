@@ -97,24 +97,42 @@ void duml_rx_feed(duml_rx_t *rx, const uint8_t *data, size_t length,
 {
     if (!rx || !data || !callback) return;
     while (length || rx->used) {
-        size_t expected = frame_size(rx->data, rx->used);
-        if (rx->used < expected) {
-            if (!length) break;
-            size_t n = expected - rx->used;
+        /* A complete notification is already contiguous. Borrow it for the
+         * synchronous callback and buffer only split frames. */
+        bool buffered = rx->used != 0;
+        const uint8_t *bytes = buffered ? rx->data : data;
+        size_t available = buffered ? rx->used : length;
+        size_t expected = frame_size(bytes, available);
+        if (available < expected) {
+            if (!buffered) {
+                memcpy(rx->data, data, length);
+                rx->used = length;
+                return;
+            }
+            if (!length) return;
+            size_t n = expected - available;
             if (n > length) n = length;
-            memcpy(rx->data + rx->used, data, n);
+            memcpy(rx->data + available, data, n);
             rx->used += n;
             data += n;
             length -= n;
             continue;
         }
         duml_frame_t frame;
-        size_t consumed = 1; /* On damage, resynchronize one byte at a time. */
-        if (expected && parse_body(rx->data, expected, &frame)) {
+        size_t consumed = expected;
+        if (expected && parse_body(bytes, expected, &frame)) {
             callback(frame);
-            consumed = expected;
+        } else {
+            /* A corrupt frame may enclose the next valid header. */
+            const uint8_t *next = memchr(bytes + 1, 0x55, available - 1);
+            consumed = next ? (size_t)(next - bytes) : available;
         }
-        rx->used -= consumed;
-        memmove(rx->data, rx->data + consumed, rx->used);
+        if (buffered) {
+            rx->used = available - consumed;
+            if (rx->used) memmove(rx->data, bytes + consumed, rx->used);
+        } else {
+            data += consumed;
+            length -= consumed;
+        }
     }
 }

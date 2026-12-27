@@ -619,6 +619,14 @@ class Checks(unittest.TestCase):
         invalid = m.HEADER.pack(m.MAGIC, 1, m.DATA, 1, 0, 65535)
         self.assertEqual(len(m.Parser().feed(b"garbage" + damaged + invalid + wire + wire)), 2)
 
+    def test_noise_ends_in_partial_magic(self):
+        wire = m.encode(m.DATA, 1, 2, b"payload")
+        for n in range(4):
+            parser = m.Parser()
+            self.assertEqual(parser.feed(b"RRX" * 2048 + wire[:n]), [])
+            self.assertEqual(parser.buffer, wire[:n])
+            self.assertEqual(parser.feed(wire[n:]), [(m.DATA, 1, 2, b"payload")])
+
     def test_retry_identical(self):
         port = FakePort(drop=True)
         client = m.Client(port)

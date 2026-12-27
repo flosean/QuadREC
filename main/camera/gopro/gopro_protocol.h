@@ -59,7 +59,7 @@ extern const uint8_t gopro_pairing_finish[14];
 bool gopro_reply_matches(uint8_t expected, const uint8_t *data, size_t length);
 bool gopro_keepalive_ok(const uint8_t *data, size_t length);
 
-/* Open GoPro BLE packetization. Each response characteristic needs its own RX. */
+/* Open GoPro BLE packetization. Use one RX per concurrent response stream. */
 typedef struct {
     uint8_t data[2048];
     size_t expected;

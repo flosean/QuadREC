@@ -22,7 +22,7 @@
 
 static bool s_enabled;
 static SemaphoreHandle_t s_lock;
-static uint8_t s_response[RR_FRAME_MAX];
+static const uint8_t *s_response;
 static size_t s_response_size;
 static char s_token[33];
 static atomic_int_fast64_t s_activity;
@@ -130,7 +130,9 @@ static esp_err_t asset(httpd_req_t *request)
 }
 static void capture_reply(const uint8_t *bytes, size_t size)
 {
-    if (size <= sizeof(s_response)) { memcpy(s_response, bytes, size); s_response_size = size; }
+    /* The management owner cannot reuse the frame until api releases s_lock. */
+    s_response = bytes;
+    s_response_size = size;
 }
 static esp_err_t api(httpd_req_t *request)
 {
@@ -149,9 +151,8 @@ static esp_err_t api(httpd_req_t *request)
         if (count <= 0) return httpd_resp_send_err(request, HTTPD_408_REQ_TIMEOUT, "Incomplete frame");
         received += (size_t)count;
     }
-    rr_parser_t parser = {0}; rr_packet_t packet = {0}; unsigned frames = 0;
-    for (size_t i = 0; i < received; i++) if (rr_feed(&parser, wire[i], &packet)) frames++;
-    if (frames != 1 || parser.used || received != (size_t)packet.length + 20)
+    rr_packet_t packet;
+    if (!rr_decode(wire, received, &packet))
         return httpd_resp_send_err(request, HTTPD_400_BAD_REQUEST, "Invalid frame");
     if (xSemaphoreTake(s_lock, pdMS_TO_TICKS(5000)) != pdTRUE) {
         httpd_resp_set_status(request, "503 Service Unavailable"); return httpd_resp_sendstr(request, "Busy");
@@ -161,7 +162,7 @@ static esp_err_t api(httpd_req_t *request)
         httpd_resp_set_status(request, "503 Service Unavailable"); return httpd_resp_sendstr(request, "Restarting");
     }
     s_response_size = 0;
-    for (size_t i = 0; i < received; i++) management_feed(wire[i]);
+    management_wifi_packet(&packet);
     headers(request); atomic_store(&s_activity, esp_timer_get_time());
     httpd_resp_set_type(request, "application/octet-stream");
     if (!s_response_size) httpd_resp_set_status(request, "409 Conflict");

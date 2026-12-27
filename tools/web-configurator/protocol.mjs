@@ -17,29 +17,55 @@ export function crc32(bytes) {
   for (let i = 0; i < bytes.length; i++) crc = (crc >>> 8) ^ crcTable[(crc ^ bytes[i]) & 255];
   return (crc ^ 0xffffffff) >>> 0;
 }
+const magic = encoder.encode('RREC');
+const empty = new Uint8Array();
 export function encode(command, session, sequence, payload = new Uint8Array()) {
   if (payload.length > 1040) throw new Error('Packet too large.');
   const bytes = new Uint8Array(20 + payload.length), data = view(bytes);
-  bytes.set(encoder.encode('RREC')); bytes[4] = 1; bytes[5] = command;
+  bytes.set(magic); bytes[4] = 1; bytes[5] = command;
   data.setUint32(6, session, true); data.setUint32(10, sequence, true); data.setUint16(14, payload.length, true);
   bytes.set(payload, 16); data.setUint32(bytes.length - 4, crc32(bytes.subarray(0, -4)), true);
   return bytes;
 }
 export class Parser {
-  buffer = new Uint8Array();
+  buffer = empty;
+  #scratch;
   feed(bytes) {
-    this.buffer = join(this.buffer, bytes);
     const packets = [];
-    while (this.buffer.length) {
-      const b = this.buffer;
-      if ([82, 82, 69, 67].slice(0, Math.min(4, b.length)).some((v, i) => b[i] !== v)) { this.buffer = b.subarray(1); continue; }
-      if (b.length < 16) break;
-      const data = view(b), length = data.getUint16(14, true), size = length + 20;
-      if (b[4] !== 1 || length > 1040) { this.buffer = b.subarray(1); continue; }
-      if (b.length < size) break;
-      if (crc32(b.subarray(0, size - 4)) !== data.getUint32(size - 4, true)) { this.buffer = b.subarray(1); continue; }
-      packets.push({ command: b[5], session: data.getUint32(6, true), sequence: data.getUint32(10, true), payload: b.slice(16, size - 4) });
-      this.buffer = b.slice(size);
+    if (!bytes.length) return packets;
+    let b = bytes instanceof Uint8Array ? bytes : Uint8Array.from(bytes);
+    if (this.buffer.length) {
+      const size = this.buffer.length + b.length;
+      if (size <= this.#scratch.length) {
+        this.#scratch.set(b, this.buffer.length);
+        b = this.#scratch.subarray(0, size);
+      } else {
+        b = join(this.buffer, b);
+      }
+    }
+    const data = view(b);
+    let i = 0;
+    while ((i = b.indexOf(magic[0], i)) !== -1) {
+      const remaining = b.length - i;
+      let prefix = 1;
+      while (prefix < 4 && prefix < remaining && b[i + prefix] === magic[prefix]) prefix++;
+      if (prefix < Math.min(4, remaining)) { i++; continue; }
+      if (remaining < 16) break;
+      const length = data.getUint16(i + 14, true), size = length + 20;
+      if (b[i + 4] !== 1 || length > 1040) { i++; continue; }
+      if (remaining < size) break;
+      const end = i + size - 4;
+      if (crc32(b.subarray(i, end)) !== data.getUint32(end, true)) { i++; continue; }
+      packets.push({ command: b[i + 5], session: data.getUint32(i + 6, true), sequence: data.getUint32(i + 10, true),
+        payload: new Uint8Array(b.subarray(i + 16, end)) });
+      i += size;
+    }
+    // Only a partial frame needs storage beyond this read.
+    this.buffer = empty;
+    if (i >= 0) {
+      this.#scratch ??= new Uint8Array(1060);
+      if (i || b.buffer !== this.#scratch.buffer) this.#scratch.set(b.subarray(i));
+      this.buffer = this.#scratch.subarray(0, b.length - i);
     }
     return packets;
   }

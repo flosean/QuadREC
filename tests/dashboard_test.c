@@ -23,6 +23,17 @@ int main(void)
     dashboard_refresh(&state, false);
     assert(!strcmp(s_record_label->text, "REC  00:12"));
     assert(!strcmp(s_help_label->text, "PRESS BOOT TO STOP"));
+    unsigned first = text_updates;
+    for (int i = 0; i < 100; i++) dashboard_refresh(&state, false);
+    assert(text_updates == first);
+    dashboard_refresh(&state, true);
+    assert(!strcmp(s_help_label->text, "MAINTENANCE ACTIVE"));
+    dashboard_wifi("test", "test");
+    dashboard_refresh(&state, true);
+    assert(!strcmp(s_record_label->text, "REC  00:12"));
+    dashboard_init();
+    dashboard_refresh(&state, true);
+    assert(!strcmp(s_record_label->text, "REC  00:12"));
     state.stop_delay_remaining = 5;
     dashboard_refresh(&state, false);
     assert(!strcmp(s_record_label->text, "STOP IN 5 SECONDS"));

@@ -34,8 +34,15 @@ static uint64_t s_stop_saved;
 static bool s_stop_loaded;
 static atomic_flag s_stop_lock = ATOMIC_FLAG_INIT;
 static rr_parser_t s_parser;
-static rr_packet_t s_request, s_last, s_reply;
-static uint8_t s_wire[RR_FRAME_MAX];
+static rr_packet_t s_reply;
+static struct {
+    uint8_t command;
+    uint16_t length;
+    uint8_t payload[RR_PAYLOAD_MAX];
+} s_last;
+/* The serialized owner finishes reading the request before encoding the
+ * response. Keep the retry cache separate from this scratch space. */
+static union { rr_packet_t request; uint8_t wire[RR_FRAME_MAX]; } s_io;
 static uint32_t s_session, s_sequence;
 static int64_t s_activity, s_byte_time;
 static esp_ota_handle_t s_ota;
@@ -59,7 +66,7 @@ static bool uart_swapped, uart_msp;
 void management_observe_uart(int tx, int rx, bool swapped, bool msp)
 {
     if (management_active()) return;
-    if (!msp) s_parser.used = 0;
+    if (!msp) s_parser.used = s_parser.expected = 0;
     uart_tx = tx;
     uart_rx = rx;
     uart_swapped = swapped;
@@ -848,18 +855,13 @@ static esp_err_t execute(const rr_packet_t *p)
 }
 static void send_reply(void)
 {
-    size_t size = rr_encode(&s_reply, s_wire);
-    if (s_reply_writer) s_reply_writer(s_wire, size);
-    else uart_write_bytes(UART_NUM_1, s_wire, size);
+    size_t size = rr_encode(&s_reply, s_io.wire);
+    if (s_reply_writer) s_reply_writer(s_io.wire, size);
+    else uart_write_bytes(UART_NUM_1, s_io.wire, size);
 }
-void management_feed(uint8_t byte)
+static void handle_packet(const rr_packet_t *p, int64_t now)
 {
-    int64_t now = esp_timer_get_time();
-    if (now - s_byte_time > 300000) s_parser.used = 0;
-    s_byte_time = now;
-    if (!rr_feed(&s_parser, byte, &s_request) || (s_request.command & 0x80)) return;
-    const rr_packet_t *p = &s_request;
-    if (!p->session) return;
+    if ((p->command & 0x80) || !p->session || p->length > RR_PAYLOAD_MAX) return;
     if (management_active() && p->session == s_session && p->sequence == s_sequence &&
         p->command == s_last.command && p->length == s_last.length &&
         memcmp(p->payload, s_last.payload, p->length) == 0) {
@@ -881,21 +883,42 @@ void management_feed(uint8_t byte)
     }
     s_sequence = p->sequence;
     s_activity = now;
-    s_reply = (rr_packet_t){.command = p->command | 0x80, .session = p->session,
-                            .sequence = p->sequence, .length = 4};
+    /* Only length bytes are encoded. All payload producers set length
+     * after writing their data, so short ACKs need no full frame clear. */
+    s_reply.command = p->command | 0x80;
+    s_reply.session = p->session;
+    s_reply.sequence = p->sequence;
+    s_reply.length = 4;
     esp_err_t err = execute(p);
     rr_put32(s_reply.payload, (uint32_t)err);
-    s_last = *p;
+    s_last.command = p->command;
+    s_last.length = p->length;
+    memcpy(s_last.payload, p->payload, p->length);
+    /* send_reply reuses the UART request buffer. Use the cache from here. */
     send_reply();
-    if (err == ESP_OK && (p->command == RR_REBOOT || p->command == RR_WIFI_ENTER || p->command == RR_RUN)) {
+    if (err == ESP_OK && (s_last.command == RR_REBOOT || s_last.command == RR_WIFI_ENTER || s_last.command == RR_RUN)) {
         if (s_reply_writer) management_schedule_restart();
         else { uart_wait_tx_done(UART_NUM_1, pdMS_TO_TICKS(1000)); esp_restart(); }
     }
-    if (err == ESP_OK && p->command == RR_EXIT) {
+    if (err == ESP_OK && s_last.command == RR_EXIT) {
         picker_cancel();
         atomic_store(&s_active, false);
     }
 }
+void management_feed(uint8_t byte)
+{
+    if (!s_parser.used && byte != 'R') return; /* Ordinary MSP traffic. */
+    int64_t now = esp_timer_get_time();
+    if (now - s_byte_time > 300000) s_parser.used = s_parser.expected = 0;
+    s_byte_time = now;
+    if (rr_feed(&s_parser, byte, &s_io.request)) handle_packet(&s_io.request, now);
+}
+
+void management_wifi_packet(const rr_packet_t *packet)
+{
+    handle_packet(packet, esp_timer_get_time());
+}
+
 void management_tick(void)
 {
     atomic_store(&s_serviced, true);

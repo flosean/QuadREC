@@ -12,7 +12,6 @@ static unsigned failure_at, startup_calls, feed_count, leave_count, tick_count, 
 static int64_t now;
 static void (*reply_writer)(const uint8_t *, size_t);
 static void (*task_entry)(void *);
-static rr_parser_t manager_parser;
 static jmp_buf task_done;
 static esp_err_t startup(void) { return ++startup_calls == failure_at ? ESP_FAIL : ESP_OK; }
 esp_err_t nvs_open(const char *name, int mode, nvs_handle_t *handle) {
@@ -112,10 +111,14 @@ esp_err_t httpd_register_uri_handler(httpd_handle_t server, const httpd_uri_t *r
     registrations++; return startup();
 }
 void management_set_reply_writer(void (*writer)(const uint8_t *, size_t)) { reply_writer = writer; }
-void management_feed(uint8_t byte) {
+void management_wifi_packet(const rr_packet_t *packet) {
     assert(held); feed_count++;
-    rr_packet_t p; if (rr_feed(&manager_parser, byte, &p) && answer) {
-        uint8_t wire[RR_FRAME_MAX]; p.command |= 0x80; size_t size = rr_encode(&p, wire); reply_writer(wire, size);
+    if (answer) {
+        static uint8_t wire[RR_FRAME_MAX];
+        rr_packet_t p = *packet;
+        p.command |= 0x80;
+        size_t size = rr_encode(&p, wire);
+        reply_writer(wire, size);
     }
 }
 void management_tick(void) { assert(held); tick_count++; }
