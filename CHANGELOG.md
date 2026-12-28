@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.5.5](https://github.com/flosean/QuadREC/releases/tag/v1.5.5) - 2026-12-28
+
+- DJI Action 2 now updates free storage and remaining recording time every three seconds during confirmed recording, as well as in standby. The C6 LCD and four-line Betaflight OSD show the latest available readings.
+- Discard old storage readings on recording-state changes and hide unavailable or stale values.
+- See the [verification log](docs/verification-status.md#2026-12-28-action-2-recording-capacity-local-development-build) for the Action 2 bench results.
+
 ## [1.5.4](https://github.com/flosean/QuadREC/releases/tag/v1.5.4) - 2026-12-27
 
 - Reduce static RAM use by sharing buffers for sequential GoPro exchanges and management requests. Keep the same payload limits and queue depth.

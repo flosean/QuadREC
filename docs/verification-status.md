@@ -1,6 +1,39 @@
 # QuadREC verification status
 
-Updated 2026-12-27. [QuadREC 1.5.4](https://github.com/flosean/QuadREC/releases/tag/v1.5.4) has passed software tests. Hardware verification is incomplete.
+Updated 2026-12-28. [QuadREC 1.5.5](https://github.com/flosean/QuadREC/releases/tag/v1.5.5) includes the Action 2 recording-capacity update. Hardware verification is incomplete.
+
+## 2026-12-28 Release 1.5.5
+
+- All 21 native test programs, 47 Python manager tests, one GUI test and 83 Node tests against the staged 1.5.5 installer passed. The Action 2 tests exercise recording-time capacity polling, stale readings, state changes and refreshed LCD and four-line OSD text.
+- Fresh C3-Zero and C6-LCD builds used ESP-IDF v5.5.5. Board configurations, partition tables and flash arguments match 1.5.4. The USB and update packages contain identical application bytes, and the Python and web package readers verified both boards.
+- The physical Action 2 development-build test below confirmed changing capacity and remaining-time values during recording, including start and stop. The final release binaries, physical display and flight-controller OSD still require hardware acceptance.
+
+| Board | Application bytes | Application SHA-256 |
+| --- | ---: | --- |
+| C3-Zero | 1,660,848 | `558b4b800977a50cab63601728a453d86ccccf884767c4bbca4f25295058bd6b` |
+| C6-LCD | 2,130,112 | `7fc6650398b2e705a0063a06dd4c6ecb1c68cf0e1567804ba3ef908c7bb19c12` |
+
+For the ZIP files, use the [release checksums](https://github.com/flosean/QuadREC/releases/download/v1.5.5/SHA256SUMS.txt).
+
+## 2026-12-28 Action 2 recording capacity (local development build)
+
+A USB-connected C6-LCD with an existing paired Action 2 recorded in 4K60 4:3. The camera confirmed the external START, then supplied ten valid `02/71` replies about three seconds apart. During recording, free capacity changed from 16,990 to 16,627 MB and remaining time from 1,126 to 1,102 seconds. The external STOP was acknowledged, saving completed and standby returned with 16,623 MB / 1,101 seconds. The host regressions cover recording polling, missing replies, transitions, and changing LCD and four-line OSD values. Physical screen and flight-controller OSD confirmation remain open.
+
+### Action 2 elapsed recording time investigation
+
+The archived official-remote BLE captures contain six-byte `02/70` status replies during standby, recording and saving. The recording replies remained `00 81 02 80 00 01`, with no advancing time field. `02/71` contains remaining time, as verified above. Other DJI camera implementations describe a `02/80` status push with elapsed time and a named `00/99` `cam_record_time` subscription ([camera-control protocol notes](https://github.com/RB14/dji-vcam/blob/main/docs/camera-controls.md#23-state-read-back-dds-subscriptions-0x000x99)). FPVShutter also documents its Action 2 instance not answering `02/80` ([source](https://github.com/FPVShutter/FPVShutter/blob/ca0a7d7173de12a5ab10f6075ee7c39fb4c007e9/src/dji_action_camera.cpp)).
+
+Two physical C6 diagnostic builds sent the `02/80` query (flags `0x20` and `0x40`) and the `00/99` subscription through the paired Action 2 BLE session. There was no candidate reply or elapsed-time push during standby, recording or after a deliberately induced BLE disconnect. In the second clip, the link was disconnected at 90,025 ms and `02/70` confirmed recording again at 102,445 ms, 12.42 seconds later. Storage polling resumed, and the external STOP at 138,255 ms was acknowledged with standby confirmed at 138,915 ms. The camera-native elapsed value therefore remains unverified on the tested BLE path. QuadREC keeps its existing locally observed elapsed-time estimate and leaves elapsed time unknown after reconnect to an already recording camera.
+
+### Action 2 native elapsed time over camera Wi-Fi (bench investigation)
+
+On the same physical C6 and Action 2, BLE requests from sender `0x02` obtained the camera AP connection information. With the camera set to 2.4 GHz, C6 associated using WPA2 and obtained an address on `192.168.2.0/24`. The existing pairing identity opened the Mimo-style TCP 7001 and UDP 9004 datalink at the camera's `192.168.2.1`. The camera supplied 60-byte `02/80` pushes and acknowledged `00/99` topic subscriptions. During an actual clip, the `cam_record_time` value at offset 0 and `02/80` value at offset 29 (both little-endian 16-bit seconds) increased independently in agreement from zero to 31 seconds, then reset after stopping. The `cam_storage` topic exposed two storage media, and the smaller media's capacity matched BLE `02/71`.
+
+In a further clip, the Wi-Fi and BLE links were intentionally disconnected at 54,329 ms with camera elapsed time at 8 seconds. Wi-Fi rejoined at 57,029 ms and UDP handshaking at 58,629 ms restored both native elapsed values at 12 seconds. Both continued through 83 seconds and reset after the user stopped on the camera. However, BLE GATT reconnection did not complete alongside the restored Wi-Fi datalink, so the C6 button did not stop that recording. BLE recovered at 158,719 ms after the diagnostic Wi-Fi experiment ended at 148,779 ms. This validates the Action 2 native elapsed field over the Wi-Fi data path, with BLE/Wi-Fi control recovery still open. The original capacity-enabled C6 application was restored; native time over Wi-Fi has not been integrated into LCD or OSD firmware.
+
+### Action 2 BLE-only app identity follow-up
+
+A separate C6 diagnostic build never initialized Wi-Fi. The existing `0x53` remote session and a reconnect using app sender `0x02` with the same paired identifier both completed. The camera accepted the `0x02` pairing and replied to `00/32` device activation. After app registration and repeated `00/99` `cam_record_time` / `cam_status` subscriptions from `0x02` and `0x53`, no named topic reply or `02/80` status push was received. The camera confirmed recording at 53,585 ms, stopped at 96,005 ms and returned to standby at 96,495 ms. The user declined a new Mimo app identifier pairing experiment and specified BLE-only integration. The production application retains the existing estimated elapsed-time behavior and the live BLE capacity updates. Temporary diagnostic changes were removed and the tested application restored.
 
 ## 2026-12-27 Release 1.5.4
 

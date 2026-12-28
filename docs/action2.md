@@ -28,7 +28,7 @@ Some older cameras only answer the recording status query. QuadREC can still sta
 
 ## Read the display
 
-The C6 LCD shows mode, format and battery level. In standby it also shows free and total capacity, plus estimated recording time remaining in video mode. Betaflight uses two lines by default. This [four-line OSD](camera-settings.md#four-line-osd) example shows video standby.
+The C6 LCD shows mode, format and battery level. In standby and during confirmed recording it also shows free and total capacity, plus estimated recording time remaining in video mode. Betaflight uses two lines by default. This [four-line OSD](camera-settings.md#four-line-osd) example shows video standby.
 
 ```text
 CAM STANDBY
@@ -37,7 +37,7 @@ B94% R20:22
 MEM 18445MB
 ```
 
-`MEM` means free space on the selected medium. The reply cannot reliably distinguish internal storage from a microSD card in an attached module. The camera estimates remaining time for the current video format. Capacity and remaining time disappear outside standby. Missing or stale values display as `--`. If QuadREC reconnects during a recording, it leaves elapsed time unknown.
+`MEM` means free space on the selected medium. The reply cannot reliably distinguish internal storage from a microSD card in an attached module. The camera estimates remaining time for the current video format. Capacity and remaining time refresh every three seconds while recording or in standby. They display as `--` during recording transitions, saving or when values are missing or stale (7.5 seconds). If QuadREC reconnects during a recording, it leaves elapsed time unknown.
 
 Custom layouts can use `{total}`, `{voltage}`, `{bat_temp}` and `{current}`. Temperature comes from the battery sensor. It cannot tell you whether the camera body is overheating. Current is experimental. The test camera reported zero even as its battery level fell, so do not use this reading to estimate power consumption.
 
@@ -45,7 +45,7 @@ Custom layouts can use `{total}`, `{voltage}`, `{bat_temp}` and `{current}`. Tem
 
 | DUML command | Behavior and reference |
 | --- | --- |
-| `02/70`, `02/71` | Poll status every 0.5 seconds and capacity every 3 seconds in standby. Only `0x81` confirms recording. See [FPVShutter's status and storage samples](https://github.com/FPVShutter/FPVShutter/blob/ca0a7d7173de12a5ab10f6075ee7c39fb4c007e9/src/dji_action_camera.cpp#L309-L378). |
+| `02/70`, `02/71` | Poll status every 0.5 seconds and capacity every 3 seconds in standby or confirmed recording. Only `0x81` confirms recording. See [FPVShutter's status and storage samples](https://github.com/FPVShutter/FPVShutter/blob/ca0a7d7173de12a5ab10f6075ee7c39fb4c007e9/src/dji_action_camera.cpp#L309-L378). |
 | `02/EB`, `02/19`, `02/E1` | Poll mode every 2 seconds and query format only in video mode. Unrecognized formats show as unknown. See [Florian Sauvé's mode and format tables](https://github.com/FLORIANSV35/MSP-control-dji-action2/blob/7050a8a9153d92dcbb06e0ff9f6fab7f09cb8b64/dji_action2/dji_action2.ino#L852-L963). |
 | `0D/02` | Poll battery data every 2 seconds. Readings expire after 10 seconds. See [OpenSlate's battery field offsets](https://github.com/myaicloud/OpenSlate/blob/348e21f11199f657def01cd2e89e9cdb3c40e95c/src/dji_camera.cpp#L683-L710). |
 

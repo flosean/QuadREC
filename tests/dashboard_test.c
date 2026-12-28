@@ -56,6 +56,9 @@ int main(void)
     assert(!strcmp(s_record_label->text, "REC  ~00:12"));
     assert(strstr(s_spec_label->text, "4K60 4:3"));
     assert(!strcmp(s_detail_label->text, "BAT 87%   REM 1:03:00\nFREE 12000MB / 64000MB"));
+    state.snapshot.remain_time = 3777; state.snapshot.remain_capacity = 11957;
+    dashboard_refresh(&state, false);
+    assert(!strcmp(s_detail_label->text, "BAT 87%   REM 1:02:57\nFREE 11957MB / 64000MB"));
     state.snapshot.starting = true; state.recording_valid = false; state.command_pending = true;
     dashboard_refresh(&state, false);
     assert(!strcmp(s_record_label->text, "REC STARTING") && !s_help_label->text[0]);

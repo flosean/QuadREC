@@ -87,7 +87,7 @@ static bool format_video(const action2_status_t *s, char out[21])
     return true;
 }
 
-bool action2_snapshot(const action2_status_t *s, uint32_t now, bool idle, camera_snapshot_t *v)
+bool action2_snapshot(const action2_status_t *s, uint32_t now, bool space_allowed, camera_snapshot_t *v)
 {
     *v = (camera_snapshot_t){0};
     if (s->has_mode && now - s->mode_ms < 6000) {
@@ -98,7 +98,7 @@ bool action2_snapshot(const action2_status_t *s, uint32_t now, bool idle, camera
         if (v->video_mode && s->has_format && now - s->format_ms < 6000)
             v->parameters_valid = format_video(s, v->parameters);
     }
-    if (idle && s->has_space && now - s->space_ms < 7500) {
+    if (space_allowed && s->has_space && now - s->space_ms < 7500) {
         v->total_capacity_valid = s->total_mb != 0;
         v->remain_capacity_valid = true;
         v->total_capacity = s->total_mb;

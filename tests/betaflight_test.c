@@ -303,6 +303,11 @@ static bool configured_osd_tests(void)
     CHECK(!strcmp(lines[0], "CAM REC 00:12"));
     CHECK(!strcmp(lines[1], "B53% R01:30"));
     CHECK(!strcmp(lines[2], "4K 16:9 60") && !strcmp(lines[3], "SD 128000MB"));
+    c.protocol = CAMERA_PROTOCOL_DJI_ACTION2;
+    c.snapshot.remain_time = 87; c.snapshot.remain_capacity = 127957;
+    bf_camera_osd_configured(&c, &settings, &state, lines);
+    CHECK(!strcmp(lines[1], "B53% R01:27") && !strcmp(lines[3], "MEM 127957MB"));
+    c.protocol = CAMERA_PROTOCOL_DJI_RSDK;
     c.snapshot.record_time = UINT16_MAX; c.snapshot.remain_time = UINT32_MAX;
     c.snapshot.remain_capacity = UINT32_MAX;
     memset(c.snapshot.parameters, 'A', sizeof(c.snapshot.parameters));

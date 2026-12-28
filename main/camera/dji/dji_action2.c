@@ -187,6 +187,11 @@ static bool standby(void)
     return recording_fresh() && !s_recording && !s_saving && !s_record_pending;
 }
 
+static bool storage_poll_allowed(void)
+{
+    return recording_fresh() && !s_saving && !s_record_pending;
+}
+
 /* During a mode transition only the recording worker owns 02/EB. The
  * heartbeat and the independent 02/70 truth source continue throughout. */
 static bool poll_info(uint8_t id, bool before_start)
@@ -239,7 +244,7 @@ static void log_status(unsigned cycle)
     last_battery = info.battery;
     last_space = info.free_mb;
     camera_snapshot_t v;
-    bool bat = action2_snapshot(&info, now_ms(), standby(), &v);
+    bool bat = action2_snapshot(&info, now_ms(), storage_poll_allowed(), &v);
     ESP_LOGI(TAG, "A2 status=%02x mode=%s(%02x) format=%s(%02x/%02x) free=%ld/%ldMB remain=%lds",
              (unsigned)s_polled_status_raw, v.mode_valid ? v.mode : "--", info.mode,
              v.parameters_valid ? v.parameters : "--", info.resolution, info.fps,
@@ -291,7 +296,7 @@ static void keepalive_task(void *argument)
         if (cycle % 4 == 3) send_duml(5, 0x20, 0x0d, 2, battery_query, sizeof(battery_query));
         if (cycle % 4 == 0) poll_info(A2_MODE, false);
         if (cycle % 4 == 2 && read_status().mode == A2_VIDEO) poll_info(A2_FORMAT, false);
-        if (cycle % 6 == 1 && standby()) poll_info(A2_SPACE, false);
+        if (cycle % 6 == 1 && storage_poll_allowed()) poll_info(A2_SPACE, false);
         log_status(cycle++);
         vTaskDelay(pdMS_TO_TICKS(500));
     }
@@ -369,11 +374,9 @@ static void handle_frame(duml_frame_t frame)
         s_record_state_received = known;
         ++s_polled_status_replies;
         if (previous != frame.payload[1]) {
-            if (frame.payload[1] != 1) {
-                portENTER_CRITICAL(&s_status_mux);
-                s_info.has_space = s_info.space_query.pending = false;
-                portEXIT_CRITICAL(&s_status_mux);
-            }
+            portENTER_CRITICAL(&s_status_mux);
+            s_info.has_space = s_info.space_query.pending = false;
+            portEXIT_CRITICAL(&s_status_mux);
             ESP_LOGI(TAG, "02/70 raw status=%02x %02x %02x %02x %02x",
                      frame.payload[1], frame.payload[2], frame.payload[3],
                      frame.payload[4], frame.payload[5]);
@@ -645,7 +648,7 @@ void dji_action2_get_state(dji_action2_state_t *state)
     };
     if (state->stage == DJI_ACTION2_READY) {
         action2_status_t info = read_status();
-        state->battery_valid = action2_snapshot(&info, now_ms(), standby(), &state->snapshot);
+        state->battery_valid = action2_snapshot(&info, now_ms(), storage_poll_allowed(), &state->snapshot);
         state->snapshot.starting = s_polled_status_raw == 0x41 &&
             (TickType_t)(xTaskGetTickCount() - s_record_state_tick) < pdMS_TO_TICKS(5000);
     }

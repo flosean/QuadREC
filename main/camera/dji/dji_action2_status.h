@@ -28,4 +28,4 @@ typedef struct {
 a2_query_t *action2_query(action2_status_t *s, uint8_t id);
 bool action2_read_reply(action2_status_t *s, const duml_frame_t *f, uint32_t now);
 bool action2_read_battery(action2_status_t *s, const uint8_t *p, size_t n, uint32_t now);
-bool action2_snapshot(const action2_status_t *s, uint32_t now, bool idle, camera_snapshot_t *v);
+bool action2_snapshot(const action2_status_t *s, uint32_t now, bool space_allowed, camera_snapshot_t *v);
