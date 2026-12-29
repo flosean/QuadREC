@@ -25,6 +25,7 @@ def package():
         "licenses/LVGL.txt": lvgl / "LICENCE.txt",
         "licenses/LVGL-copyrights.md": lvgl / "COPYRIGHTS.md",
         "licenses/fonts.md": PROJECT / "fonts/README.md",
+        "licenses/display-fonts.txt": ROOT / "docs/licenses/display-fonts.txt",
         "licenses/OFL.txt": PROJECT / "fonts/OFL.txt",
     }
     files = {path: src.read_bytes() for path, src in sources.items()}

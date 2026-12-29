@@ -107,7 +107,7 @@ For DJI R SDK, read **Tools → Control history** over USB to see startup broadc
 
 On the [hosted page](https://flosean.github.io/QuadREC/), connect through the flight controller. The configurator reads the module identity and checks the latest stable firmware. Select **Update available** or open **Tools → Update QuadREC firmware**. Check the model and versions, save any unsaved edits, then choose **Update to v…** and confirm. Wait for the module to restart and the page to verify the new version and build fingerprint. Power-cycle the FC when done.
 
-If the hosted page still shows an earlier version after a release, check [the latest GitHub release](https://github.com/flosean/QuadREC/releases/latest). For an existing dual-slot installation, download the matching board's **update ZIP**, verify it against `SHA256SUMS.txt` and use the local update steps below. For a blank board or a migration from 1.0, follow the [USB installation guide](../../docs/build-and-flash.md#release-packages).
+If the hosted page still shows an earlier version, check the Flight tag in the [approved releases](../../config/releases.json) and open the matching [GitHub release](https://github.com/flosean/QuadREC/releases). For an existing dual-slot installation, download the matching board's **update ZIP**, verify it against `SHA256SUMS.txt` and use the local update steps below. For a blank board or a migration from 1.0, follow the [USB installation guide](../../docs/build-and-flash.md#release-packages).
 
 The offline configurator and module hotspot also accept a local update ZIP. You can [build one for your board](../../docs/passthrough.md#update-packages) with `rotorrec_manager.py pack`. Use a trusted package. The integrity checks cannot identify its publisher.
 

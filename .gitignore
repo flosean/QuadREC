@@ -7,6 +7,8 @@ sdkconfig.old
 # Local environment and historical development material
 .local/
 archive/
+output/QuadREC-Remote-*/
+output/QuadREC-Remote-*-win64.zip
 captures/
 hardware/
 # Local board notes and design files
