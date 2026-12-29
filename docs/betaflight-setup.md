@@ -1,16 +1,14 @@
 # Betaflight UART control and OSD
 
-**Hardware status:** The project owner has tested Betaflight UART communication and OSD functionality on real hardware and confirmed that both work correctly. Confirmation recorded on 2026-09-18.
-
 ## Operation
 
 In the default USER mode, activating **USER1** requests a start and deactivating it requests a stop. Select USER1–4 in QuadREC and set the AUX channel, direction and range in Betaflight Modes.
 
-QuadREC v1.5.6 also supports ARM, Button, Combi and Off. ARM and Combi use the flight controller's armed state. You can enable automatic start and stop independently and delay stopping by 0–30 seconds after disarm. Rearming cancels the delay. See [camera settings](camera-settings.md) for details.
+QuadREC also supports ARM, Button, Combi and Off. ARM and Combi use the flight controller's armed state. You can enable automatic start and stop independently and delay stopping by 0–30 seconds after disarm. Rearming cancels the delay. See [camera settings](camera-settings.md) for details.
 
 After startup, UART loss, RXLOSS, or FAILSAFE recovery, hold USER1 inactive for at least 200 ms before activating control. This initial inactive position does not stop an existing recording. During normal operation, each stable mode change produces one explicit start or stop request; a failed request does not cause repeated toggling.
 
-In USER mode, the current switch request waits for camera readiness and valid status. A newer switch position replaces it. Invalid FC data clears unexecuted switch edges and requires a return to the inactive position. During the same control session an accepted STOP waits for valid FC and camera status. After a restart, current source builds show [a reminder if the camera is still recording](camera-settings.md#changing-batteries). Camera buttons and BOOT remain available. ARM mode can retry its requested start after 20 seconds with fresh status. An accepted manual stop overrides that intent until a new ARM transition.
+In USER mode, the current switch request waits for camera readiness and valid status. A newer switch position replaces it. Invalid FC data clears unexecuted switch edges and requires a return to the inactive position. During the same control session an accepted STOP waits for valid FC and camera status. After a restart, QuadREC shows [a reminder if the camera is still recording](camera-settings.md#changing-batteries). Camera buttons and BOOT remain available. ARM mode can retry its requested start after 20 seconds with fresh status. An accepted manual stop overrides that intent until a new ARM transition.
 
 The desktop [OSD placement tool](../tools/web-configurator/README.md) reads the FC identity, modes, canvas and Custom Message positions. It writes only an explicitly reviewed placement, rechecks disarmed/failsafe status before each write and save, and verifies the result. UART and USER assignments remain in Betaflight Configurator. This tool is separate from module Wi-Fi maintenance.
 
@@ -19,7 +17,8 @@ The desktop [OSD placement tool](../tools/web-configurator/README.md) reads the 
 | Board | ESP32 TX to FC RX | ESP32 RX to FC TX |
 | --- | --- | --- |
 | ESP32-C6-LCD-1.47 | GPIO18 | GPIO19 |
-| ESP32-C3-Zero | GP0 | GP1 |
+| ESP32-C3-Zero | GPIO0 | GPIO1 |
+| Mini R5 prototype (R4 ID) | GPIO21 | GPIO20 |
 
 Connect GND to GND. C3 GPIO18/19 are USB pins and must not use the C6 wiring. See [C3 wiring](esp32-c3-zero.md).
 
@@ -31,13 +30,13 @@ Connect GND to GND. C3 GPIO18/19 are USB pins and must not use the C6 wiring. Se
 
 ## Automatic UART direction
 
-QuadREC 1.5.6 checks the two module signal pins on every boot. It keeps the board's pin pair and 115200 baud. Select the wired FC UART number as before. This feature cannot detect a different port, a different baud rate, inversion, or incorrect power or ground wiring.
+QuadREC checks the two module signal pins on every boot. It keeps the board's pin pair and 115200 baud. Select the UART wired to the FC. This feature cannot detect a different port, a different baud rate, inversion, or incorrect power or ground wiring.
 
 | Module | Standard TX / RX | Swapped TX / RX |
 | --- | --- | --- |
 | C3-Zero | GP0 / GP1 | GP1 / GP0 |
 | C6-LCD-1.47 | GPIO18 / GPIO19 | GPIO19 / GPIO18 |
-| Mini R1 and R4 | GPIO21 / GPIO20 | GPIO20 / GPIO21 |
+| Mini R1, R4 and R5 | GPIO21 / GPIO20 | GPIO20 / GPIO21 |
 
 QuadREC starts with both pins as inputs and checks how they respond to weak pull resistors. Three consistent samples select a candidate. Camera automation and OSD still require a supported MSP API and a Betaflight identity. The module keeps the selected direction after a successful handshake through link loss and maintenance. It checks again at the next boot. Disconnect power before changing wires.
 
@@ -45,7 +44,7 @@ In Auto, if both lines stay high, the module listens for a valid QuadREC managem
 
 ### Manual direction
 
-Starting with 1.4.1, use a fixed direction only if Auto fails after a normal cold start. Check the actual wiring against the table. When both pins stay high, the module cannot tell if your choice is wrong. A wrong choice can connect two outputs and prevent communication.
+Use a fixed direction only if Auto fails after a normal cold start. Check the actual wiring against the table. When both pins stay high, the module cannot tell if your choice is wrong. A wrong choice can connect two outputs and prevent communication.
 
 1. Save your [module Wi-Fi credentials](../tools/web-configurator/README.md#use-wi-fi-on-a-phone). Connect over USB or module Wi-Fi.
 2. Open **Device → Module → Wiring guide**. Choose **Standard** or **Reversed** (the Swapped column). Check the signal paths for the connected board. Select **Save direction** and check the setting shown for the next startup. This leaves the active connection unchanged.
@@ -54,15 +53,15 @@ Starting with 1.4.1, use a fixed direction only if Auto fails after a normal col
 
 Fixed modes use only the board's original pin pair. A conflicting detected transmitter, unstable samples or a stuck-low line prevent transmission. The module never tries the opposite direction in a fixed mode. Factory reset restores Auto. Clearing camera pairings preserves this setting.
 
-The desktop and web managers show **Module UART** in the control history on supported firmware. **Management only** means no Betaflight identity has been confirmed this boot. **Betaflight identified this boot** records an earlier handshake. Check the FC input age for freshness.
+The desktop and web managers show **Module UART** in the control history. **Management only** means no Betaflight identity has been confirmed this boot. **Betaflight identified this boot** records an earlier handshake. Check the FC input age for freshness.
 
-Automatic detection runs in application firmware. It provides no protection during ROM boot, recovery or rollback to an older image. The Mini boards have a series resistor on the GPIO21 side only. Use the standard wiring for installation and recovery. This feature still needs physical verification.
+Automatic detection runs in application firmware. It cannot protect the pins during ROM boot or recovery. The Mini boards have a series resistor on the GPIO21 side only. Use the standard wiring for installation and recovery. This feature still needs physical verification.
 
 ## Flight controller setup
 
 1. Enable MSP at 115200 baud on the selected UART. QuadREC checks `BTFL` and MSP API major 1, minor >=47 before controlling the camera. The target is Betaflight 2025.12 or newer.
 2. Use the desktop [AUX detector](../tools/web-configurator/README.md#find-the-recording-switch) to identify the switch and direction. Assign **USER1** to the desired range in Betaflight Modes. Repeat detection to check actual USER activation.
-3. If USER1 is missing, check PINIO/USER support and existing `pinio_box` assignments. Betaflight exposes USER modes monitored by PinioBox. Do not overwrite all assignments or repurpose existing PINIO resources; some boards use them for video transmitter power. Select an unused USER mode and match its ID in QuadREC if needed.
+3. If USER1 is missing, check `get pinio_box` and `resource` in the Betaflight CLI. USER1–USER4 have permanent IDs 40–43. Betaflight exposes USER modes monitored by PinioBox. Do not overwrite all assignments or repurpose existing PINIO resources; some boards use them for video transmitter power. Select an unused USER mode and match its ID in QuadREC if needed.
 4. Enable and position **Custom Message 1** and **Custom Message 2** in the OSD layout. Optional four-line mode also requires 3/4. Fresh two-line setups leave 3/4 untouched; after four-line use, QuadREC continues clearing its previously owned 3/4 in two-line mode. See [camera settings](camera-settings.md).
 
 ## OSD display
@@ -72,9 +71,9 @@ Automatic detection runs in application firmware. It provides no protection duri
 | Custom Message 1 | `CAM REC`, `CAM STANDBY`, `CAM BUSY`, `CAM STATUS ?`, `CAM NO LINK` |
 | Custom Message 2 | `CAM BAT 53%`, or `CAM BAT --` when no valid value is available |
 
-Recording status comes from the camera, not from switch position or command acknowledgement. Action 2 battery data represents the verified camera percentage; separate camera/display-module battery values are not claimed.
+Recording status comes from the camera. Action 2 battery data represents the verified camera percentage; separate camera/display-module battery values are not claimed.
 
-Text updates when changed and is resent on reconnection. A five-second RAM refresh restores text after an FC restart too fast to be detected by polling. QuadREC never writes EEPROM. OSD writes require acknowledgements; failed writes remain eligible for retry, while rejection suspends OSD writes until a new MSP session.
+Text updates when changed and is resent on reconnection. A five-second RAM refresh restores text after an FC restart too fast to be detected by polling. Normal OSD updates only change RAM. OSD writes require acknowledgements; failed writes remain eligible for retry, while rejection suspends OSD writes until a new MSP session.
 
 **If the ESP32 loses power or the UART cable disconnects, it cannot clear the FC's last text. Custom Messages may remain visible because there is no FC-side TTL. A static `CAM REC` is not proof that the module is still connected.** BLE loss with working UART can update the text to `CAM NO LINK`.
 

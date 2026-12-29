@@ -34,7 +34,6 @@ def check_pins(pins):
 
 
 def package_prefix(version):
-    # Older release assets keep their original filenames after the repo rename.
     name = "RotorREC" if tuple(map(int, version.split("."))) <= (1, 5, 0) else "QuadREC"
     return f"{name}-{version}-"
 

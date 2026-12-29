@@ -4,10 +4,10 @@
 
 ## Set up and pair
 
-1. [Install the firmware for your board](build-and-flash.md). Each image includes the Nano adapter. A blank board or an older single-slot installation needs the full USB installation first. Updating an existing module preserves its camera selection.
-2. In the web configurator or Python manager, select **DJI Osmo Nano (experimental)** or `nano`. Save the selection and restart the module. A new installation defaults to Action 2. If Nano is unavailable, update the manager and check that firmware reports `nano_capable=1`.
+1. [Install the firmware for your board](build-and-flash.md). All Flight images include Nano.
+2. Select **DJI Osmo Nano** in **Device → Settings** or `nano` in the Python manager. Save and restart.
 3. **Wake the Nano manually** and select normal video. QuadREC sends no wake command. For initial pairing, keep only one Nano awake, disconnect DJI Mimo and other remotes, and attach the Vision Dock if needed to see the approval prompt. Exit Wi-Fi maintenance to start BLE.
-4. Allow the automatic scan to finish. If the camera asks for approval, compare the four-digit code with the manager, C6 LCD or active OSD, then approve on the camera within 30 seconds. If multiple eligible cameras appear during discovery, QuadREC declines to choose one. After rejection, timeout or a failed manual search, select **Pair camera** or leave maintenance and hold BOOT for at least 1.2 seconds but less than 8 seconds, then release.
+4. Allow the automatic scan to finish. If the camera asks for approval, compare the four-digit code with the manager, C6 LCD or active OSD, then approve on the camera within 30 seconds. If multiple eligible cameras appear during discovery, QuadREC declines to choose one. After rejection, timeout or a failed manual search, use [Find cameras](passthrough.md#choose-a-specific-camera) over FC USB or leave maintenance and hold BOOT for at least 1.2 seconds but less than 8 seconds, then release.
 5. If you used flight controller (FC) passthrough, disconnect the manager and **power-cycle the FC**. Remove all power sources, including USB. Wait for `CAM STANDBY` before testing BOOT, USER or ARM. Confirm `CAM REC` on the OSD and check the camera itself.
 
 QuadREC stores the target in `dji_nano` and reconnects only to the saved BLE address and address type. To change cameras, confirm the original has stopped recording, turn it off, wake the replacement and request pairing. Clearing pairings or restoring factory settings removes the Nano target and local identifier along with the other camera profiles.
@@ -20,8 +20,6 @@ The [recording modes, stop delay and Link Pause](camera-settings.md) apply to Na
 - **Missing data.** A short status packet, a disconnect or 4 seconds without a fresh status suspends recording control. After pairing, roughly 10 seconds without a complete status triggers reconnection. Battery data expires after 10 seconds.
 - **Display.** The [four-line OSD](camera-settings.md#four-line-osd) can show elapsed and remaining time, battery level, resolution, frame rate and free internal storage. Use `{elapsed}`, `{remaining}`, `{format}`, `{mode}`, `{battery}` and `{space}` in custom layouts. Format comes from settings notifications on the current connection. Missing values display as `--`.
 - **Storage.** `INT` shows free internal capacity. `!INT FULL` means the camera reported a valid total and zero free space. QuadREC blocks new starts and still allows stops. Removing the Dock or leaving its card slot empty does not trigger a missing-card warning. See [DJI's Nano storage FAQ](https://www.dji.com/nano/faq).
-
-Before installing firmware without Nano support, confirm the camera has stopped and there is no pending stop request. Select a protocol the older version supports, restart, verify the selection and follow the [downgrade checklist](camera-settings.md#before-downgrading).
 
 ## Hardware checklist
 

@@ -1,36 +1,16 @@
-# RotorREC setup and reliability review
+# Configurator regression checklist
 
-RotorREC 1.3.0 changes since [v1.2.0](https://github.com/flosean/QuadREC/releases/tag/v1.2.0).
+Use the [browser tests](../tools/web-configurator/README.md#run-the-software-tests) for repeatable checks. Run physical USB, Wi-Fi and camera checks separately. Record results in [verification status](verification-status.md).
 
-## Design choices
+| Action | Expected result |
+| --- | --- |
+| Enter a UART number, then connect | The selected FC port is checked before passthrough. An invalid selection leaves the field editable. |
+| Edit settings, change pages and refresh status | Unsaved drafts survive. Saving one section leaves unrelated drafts alone. |
+| Change the camera protocol | Only applicable controls appear after restart. Link Pause explains why pairing is blocked. |
+| Pick one of two cameras, then cancel or deny pairing | The saved camera remains selected. A failed save is reported. Verify the target again after a cold boot. |
+| Edit an OSD template | Preview labels simulated data, clips to 16 characters and reports unavailable fields. Compare live rendering on a camera. |
+| Preview unchanged Betaflight positions | No FC write or EEPROM save. A changed layout requires explicit approval and readback. |
+| Lose USB or leave Wi-Fi during an operation | A pending request cannot appear successful without readback. Reconnect and verify before retrying. |
+| Open the offline ZIP or the module hotspot without internet | The local interface loads. Betaflight AUX and OSD setup stays on desktop USB. |
 
-The controller already isolates the four adapters from Betaflight, the dashboard and the button. Keep the adapters separate. The most useful changes are at their boundaries, where a saved target, a live connection and a confirmed recording can disagree.
-
-Three setup designs were considered. A wizard with a single next step is easy to start but forces returning users through unrelated steps. A generic form schema can cover many models but duplicates firmware validation. A status-driven page can guide a new pilot and still let a returning pilot jump to recording or OSD. The configurator now groups connection and camera controls under Device. Recording, OSD and Tools each have their own page. Hash navigation keeps forms mounted so drafts survive a page change.
-
-The navigation and spacing follow [Linear’s approach to visual hierarchy](https://linear.app/now/how-we-redesigned-the-linear-ui). The forms use [Carbon’s progressive disclosure pattern](https://www.carbondesignsystem.com/building-blocks/core/patterns/forms) for advanced settings. The illustrations and icons are inline SVG. No external images, fonts or scripts are needed on the module hotspot.
-
-- `settingsPolicy(info, selected, mode, autoStop)` controls model and mode visibility. For example, a USER switch does not need a stop-delay field. Preserve existing camera preferences across changes.
-- `pairingBlock(info, selected)` explains what prevents pairing. A saved pause takes precedence over advice to exit Wi-Fi and hold BOOT.
-- `sampleLayout(rows, lines, camera, extended)` validates templates with the protocol encoder, expands sample values and reports clipping. Firmware keeps authority over live data, warnings and the countdown.
-
-The [CAMLINK setup guide](https://itsfpv.de/en-de/pages/camlink-quickstart) illustrates checking and confirming OSD placement. RotorREC adds a two-line shortcut alongside its four-line option and previews only changed messages. [ShutterLink](https://github.com/rover1312/shutterlink) lets users choose content for individual OSD slots. RotorREC pairs simple field choices with its existing templates. [ShutterBridge](https://shutterbridge.yarosfpv.com/en/docs/web-ui/) shows controls according to camera capabilities. RotorREC also checks the selected recording mode and firmware support. These are independent implementations. No third-party source was imported.
-
-## Standards
-
-The review used the [architecture](architecture.md), [requirements](requirements.md) and [recording rules](camera-settings.md) as the baseline. One important failure involved clearing a pending STOP before a pairing worker had been allocated. Failed requests now restore the previous stop and delay. An Action 2 reconnect worker can accept a handoff only once running. A failed camera-selection write or a same-camera restart should retain the old stop. An actual power cut between flash writes still needs a bench test.
-
-The browser and firmware share template limits through regression cases. One remaining maintenance risk is the separate C and JavaScript formatting logic. Keep sample values labelled and test new tokens in both implementations. The desktop packaging script handles the current static relative imports. A new import form needs a packaging test.
-
-## Spec
-
-The review found that background refresh could interrupt typing, UART validation ran after the field was disabled and Wi-Fi pairing advice could hide Link Pause. These paths now have browser or policy coverage. Destructive GoPro searches require confirmation in the web and Tk pages and `pair --confirm` in the CLI. The desktop configurator can open without a server. Phone setup still requires firmware containing the new embedded page.
-
-The USER switch can now supersede a previous failed STOP even when recording is still active. A BOOT command cancels a queued switch request. A rejected pairing, a missing profile write and a lost connection have distinct recovery paths. USB passthrough and Wi-Fi maintenance continue to suspend normal FC control. No new automatic FC configuration writes or camera commands were introduced.
-
-## Remaining work in priority order
-
-1. Verify old-camera isolation with two physical cameras, including failed storage, reconnect and cold boot. If a target cannot be saved, a previous target may return after power cycling. Check actual recorded files, especially after a failed STOP and a new start.
-2. Run the [hardware checklist](user-journey.md#7-hardware-acceptance-checklist) on both boards. Include real phone sleep and Wi-Fi expiry, camera button events, interrupted updates, power cuts and BLE heap headroom. The GoPro worker still needs a transport and NVS fault-injection harness.
-3. Test with a first-time pilot. Measure whether they choose FC USB, discover the correct UART and finish one confirmed recording without help. Keep the camera and layout saves separate until firmware supports a single verified transaction across sections.
-4. Consider a device picker for nearby cameras before adding simultaneous cameras, automatic AUX assignment or remote preset changes. Those features need explicit target identity, channel conflict checks and per-model hardware tests. The current module operates one camera at a time.
+The [form policy](../tools/web-configurator/setup.mjs) decides which controls apply. The [browser application](../tools/web-configurator/app.mjs) manages drafts and connection state. The [firmware receiver](../main/management/management.c) checks each request again.

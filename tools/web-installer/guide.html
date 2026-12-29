@@ -1,28 +1,37 @@
 <main id="main" tabindex="-1">
   <section class="card">
     <h1>Set up QuadREC</h1>
-    <p>Use desktop Chrome or Edge for USB. Keep this guide open in a second tab while you work.</p>
-    <div class="notice warning"><strong>Before connecting</strong><br>Remove the propellers, keep the flight controller disarmed and wait for the camera to finish saving.</div>
+    <p>Use desktop Chrome or Edge. For a new C3-Zero or C6-LCD, <a href="install.html">install via ESP32 USB</a> first. Use flight controller (FC) USB for setup and updates.</p>
+    <div class="notice warning"><strong>Before connecting</strong><br>Remove the propellers, disarm the FC and wait for the camera to finish saving.</div>
     <ol>
-      <li>In Betaflight Configurator, enable MSP at 115200 on the UART wired to QuadREC. Close Betaflight Configurator and any serial monitors.</li>
-      <li>Connect the flight controller (FC) by USB and check that QuadREC has power. On <strong>Device</strong>, enter the UART number, such as 2 for UART2. Leave it blank only if a single hardware UART has MSP enabled.</li>
-      <li>Choose <strong>Select port and connect</strong>, then the FC USB port. Radio recording and OSD updates pause during setup.</li>
-      <li>Open <strong>Device → Settings</strong> to choose the camera protocol. If you changed the model, save it and wait for the restart. Let a saved camera reconnect. For a new pairing, put the intended camera in pairing mode and check its address before selecting it. On older firmware, a new GoPro search can clear the previous pairing.</li>
-      <li>Use <strong>Recording</strong> to select and save the trigger. In <strong>OSD</strong>, preview the line count and text, then save them together. Firmware without a layout editor keeps the line count under Recording.</li>
-      <li>Choose <strong>Disconnect</strong>. Remove all FC power, including USB, then restart with the recording switch low. Check live OSD and verify that the camera starts and stops before flying.</li>
+      <li><strong>Set up Betaflight.</strong> Enable MSP at 115200 on the wired UART. Assign a two-position switch to USER1 and place Custom Messages 1 and 2 in the OSD. Save and close Betaflight Configurator.</li>
+      <li><strong>Connect the FC by USB.</strong> Check that QuadREC has power. On <a href="./">Device</a>, enter the UART number, choose <strong>Select port and connect</strong> and select the FC port.</li>
+      <li><strong>Choose the camera.</strong> Open <strong>Device → Settings</strong>. If you change the protocol, select <strong>Save camera and restart</strong>. A saved camera reconnects automatically.</li>
+      <li><strong>Pair a new camera.</strong> Put it in pairing mode. Select <strong>Find cameras</strong>, check the Bluetooth address, choose <strong>Pair selected camera</strong> and approve any prompt on the camera.</li>
+      <li><strong>Test a clip.</strong> Select <strong>Disconnect</strong>. Remove all FC power, including USB. Restart with the switch low and camera in video mode. Wait for <code>CAM STANDBY</code>, switch on and confirm <code>CAM REC</code>. Switch off, wait for saving and play the clip back.</li>
     </ol>
   </section>
   <section class="card">
-    <h2>Other tasks</h2>
-    <p><strong>Update the Wi-Fi page</strong> — The module stores its own copy of the configurator. Install firmware 1.5.0 or later for the redesigned phone interface. You can use the new desktop interface online immediately.</p>
-    <p><strong>Check UART direction</strong> — On 1.4.1 or later, keep <strong>Device → Module → Wiring guide</strong> on Auto unless both signal pins stay high and automatic detection fails. Save the Wi-Fi details first. Check the wiring before choosing Standard or Reversed. Save the direction and power-cycle. If USB passthrough stops working, hold BOOT for at least 8 seconds after normal startup and release. Connect over module Wi-Fi to restore Auto.</p>
-    <p><strong>Check DJI wake and recovery</strong> — Give the saved R SDK camera 30 seconds after startup before connecting over USB. In <strong>Tools → Control history</strong>, check whether the camera reported being awake and whether status reports resumed. The broadcast count alone cannot confirm wake. A Wi-Fi restart clears these observations.</p>
-    <p><strong>Reconnect</strong> — If the same FC stayed powered and is still in passthrough, expand <strong>Wiring and reconnection help</strong> and select <strong>Already in passthrough mode</strong>.</p>
-    <p><strong>Find the switch and position the OSD</strong> — After disconnecting and power-cycling the FC, open <a href="bf-setup.html">Betaflight AUX and OSD setup</a>. Start with the recording switch off. Follow the prompts to identify the AUX channel, then assign the USER range in Betaflight Modes. Preview OSD positions before applying them. Check your goggles afterward.</p>
-    <p><strong>Use a phone</strong> — On supported firmware, open <strong>Tools → Wi-Fi maintenance</strong> over USB. Save the hotspot details before restarting in Wi-Fi mode. Join the hotspot and open <code>http://192.168.4.1/</code> on your phone. Camera and FC communication pause in Wi-Fi mode. Choose <strong>Exit Wi-Fi</strong> when finished and power-cycle the FC after USB passthrough.</p>
-    <p><strong>Mini R5</strong> uses the Mini R4 identifier. Connect through the flight controller for updates. To repeat the current build, open <strong>Tools → Update QuadREC firmware</strong> and choose <strong>Reinstall</strong>. Do not use the C3-Zero installer. Solid red and green together indicate Link Pause.</p>
-    <p><strong>Fast updates</strong> start after the first upgrade to 1.5.6. Leave MSP at 115200. Compatible USB connections temporarily switch to 921600 baud and use compression. If switching fails, select <strong>Use standard USB updates</strong> under <strong>Wiring and reconnection help</strong> before connecting.</p>
-    <p><strong>Install or update</strong> — For a new Waveshare C3-Zero or C6-LCD, or a v1.0 installation on one of these boards, <a href="install.html">install directly via ESP32 USB</a>. For a dual-slot module, connect through the FC, then open <strong>Tools → Update QuadREC firmware</strong>. Check the detected board and version before confirming. Back up drafts first. Keep power connected until verification finishes. The module hotspot still uses a local update ZIP.</p>
+    <h2>Settings and maintenance</h2>
+    <details><summary>Recording switch and OSD</summary>
+      <p>Set the trigger in <strong>Recording</strong>. Choose line count and text in <strong>OSD</strong>. Save each page separately.</p>
+      <p>To find the AUX channel or position the messages, disconnect and power-cycle the FC, then open <a href="bf-setup.html">Betaflight AUX and OSD setup</a>. Check the result in your goggles.</p>
+    </details>
+    <details><summary>Firmware updates and Mini R5</summary>
+      <p>Save any drafts. Connect through FC USB, open <strong>Tools → Update QuadREC firmware</strong> and verify the board. Keep power connected until restart verification finishes, then power-cycle the FC.</p>
+      <p><strong>Mini R5</strong> uses the Mini R4 ID and supports updates only. Never select the C3-Zero installer. For the matching build, choose <strong>Reinstall v1.5.6</strong>. Both LEDs steady indicate Link Pause.</p>
+      <p>Leave MSP at 115200. The configurator negotiates up to 921600 baud. For connection problems, select <strong>Use standard USB updates</strong> under <strong>Wiring and reconnection help</strong> before connecting.</p>
+    </details>
+    <details><summary>Wi-Fi on a phone</summary>
+      <p>Save the hotspot details in <strong>Tools → Wi-Fi maintenance</strong>. Restart in Wi-Fi mode, join the hotspot and open <code>http://192.168.4.1/</code>. Camera and FC communication pause. Keep the FC disarmed. Choose <strong>Exit Wi-Fi</strong> when finished and power-cycle the FC after USB passthrough.</p>
+    </details>
+    <details><summary>USB connection and UART direction</summary>
+      <p>Choose <strong>Already in passthrough mode</strong> only if the same FC stayed powered and is still forwarding the same UART.</p>
+      <p>Keep <strong>Device → Module → Wiring guide</strong> on Auto. Check the wiring and save the Wi-Fi details before changing direction. To restore Auto without USB, hold BOOT for 8 seconds after startup, release and connect over module Wi-Fi.</p>
+    </details>
+    <details><summary>DJI R SDK wake and status</summary>
+      <p>Allow 30 seconds after startup before connecting by USB. Check <strong>Tools → Control history</strong> for wake confirmation and status recovery. A broadcast alone does not confirm wake. Restarting clears this history.</p>
+    </details>
   </section>
   <footer><a href="./">Back to configurator</a><a href="LICENSE">MIT license</a><a href="web-installer/licenses.txt">Installer credits</a><a href="firmware/notices.zip">Firmware notices</a></footer>
 </main>

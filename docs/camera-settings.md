@@ -47,7 +47,7 @@ python tools/rotorrec_manager.py --port COM7 --direct dji-wake on --peer 1823170
 
 ### Wake results and status recovery
 
-On 1.5.6, open **Device → Camera** or **Tools → Control history** over USB after the startup test. Connecting during the first 30 seconds cancels remaining wake attempts. The count records Bluetooth advertising starts. Only a fresh normal-power report confirms that the camera is awake. The result distinguishes an already awake camera, a report after a broadcast, a timeout with no connection, missing status, continued sleep and a radio error. A later reconnect leaves the original wake result intact. Export diagnostics before cycling power or entering Wi-Fi.
+Open **Device → Camera** or **Tools → Control history** over USB after the startup test. Connecting during the first 30 seconds cancels remaining wake attempts. The count records Bluetooth advertising starts. Only a fresh normal-power report confirms that the camera is awake. The result distinguishes an already awake camera, a report after a broadcast, a timeout with no connection, missing status, continued sleep and a radio error. A later reconnect leaves the original wake result intact. Export diagnostics before cycling power or entering Wi-Fi.
 
 If Bluetooth stays connected but the R SDK status stream goes silent for five seconds, QuadREC waits for fresh data and blocks shutter commands. It requests the status stream up to twice per connection, three seconds apart. After another three seconds of silence it tries to reconnect the saved address and address type. Recovery disconnects are limited to one per minute. Setup pauses radio recovery, but arriving reports can still confirm recovery. A valid photo or sleep report proves the stream is working and leaves recording control unavailable.
 
@@ -63,26 +63,24 @@ If Bluetooth stays connected but the R SDK status stream goes silent for five se
 
 Hold the selected USER input inactive for at least 200 ms after startup or signal recovery. This establishes the initial position without stopping a recording already in progress. ARM and Combi can act on a valid armed state at startup. Rearming cancels a delayed stop. A manual BOOT stop takes effect without the delay.
 
-In v1.5.6, USER mode remembers a switch from active to inactive held for 200 ms even if the camera is offline. If the flight controller signal also drops or enters failsafe, QuadREC waits for 200 ms of stable input after recovery. Inactive keeps the unsent stop and active cancels it. A switch change during signal loss alone cannot create a stop. On reconnection, QuadREC checks that the camera is ready and still recording. It cannot tell whether you started a different clip on the same camera while disconnected.
+USER mode remembers a switch from active to inactive held for 200 ms even if the camera is offline. If the flight controller signal also drops or enters failsafe, QuadREC waits for 200 ms of stable input after recovery. Inactive keeps the unsent stop and active cancels it. A switch change during signal loss alone cannot create a stop. On reconnection, QuadREC checks that the camera is ready and still recording. It cannot tell whether you started a different clip on the same camera while disconnected.
 
 ### Changing batteries
 
-Wait for standby and let the camera finish saving before disconnecting power. In v1.5.6, a pending stop saved in nonvolatile storage becomes a **reminder only** after a restart or a reset of flight control during configuration. This also applies to old saved countdowns. Matching camera protocol and control settings cannot identify a particular clip.
+Wait for standby and let the camera finish saving before disconnecting power. A pending stop saved in nonvolatile storage becomes a **reminder only** after a restart or a reset of flight control during configuration. Matching camera protocol and control settings cannot identify a particular clip.
 
 - **`!REC STILL ON`** means the camera reports recording and the previous stop is unconfirmed. QuadREC leaves the clip running. To end it, use the camera or briefly press BOOT while recording is confirmed. Verify standby on the camera. Check the recording before removing power if `!STOP NOT SAVED` appears.
 - In ARM or Combi, a valid armed state held for 200 ms takes over. An existing recording continues without another start. The next disarm follows the current automatic stop settings. In USER, establish a low position, then move high to take over and low to stop. Button and Combi accept a fresh button press after release.
 - If the camera reports standby, QuadREC clears the reminder. Missing or stale data cannot confirm a stop. During an uninterrupted countdown, a confirmed standby also cancels the old deadline so a later clip is left alone.
 - A BLE or UART interruption alone does not restart the module. An accepted stop may still be delivered after reconnection during the same session if QuadREC never saw standby. Check the camera before starting a separate clip while disconnected.
 
-The published v1.3.0 firmware can resume saved stops automatically. Confirm standby and clear pending requests before downgrading.
-
 ## Check a missed recording or stop
 
-On supporting firmware, **Device** shows what the controller was waiting for when setup interrupted polling. This can include a Betaflight reply, a valid mode assignment, a low switch position, camera readiness or standby after a stop. **Tools** keeps a separate record of the most recent stop request and outcome, start restriction, confirmed recording and automatic start retry. The stop age refers to the request. A later standby report confirms the camera state, without proving what caused the stop. A blocked start can be a pending switch request or a button press that was ignored. Only the former can act later without another press.
+**Device** shows what the controller was waiting for when setup interrupted polling. This can include a Betaflight reply, a valid mode assignment, a low switch position, camera readiness or standby after a stop. **Tools** keeps a separate record of the most recent stop request and outcome, start restriction, confirmed recording and automatic start retry. The stop age refers to the request. A later standby report confirms the camera state, without proving what caused the stop. A blocked start can be a pending switch request or a button press that was ignored. Only the former can act later without another press.
 
 With automatic start active in ARM or Combi, stopping on the camera can lead to another start while the module still requests recording. The 20-second minimum is measured from the last attempt. A successful BOOT stop overrides automatic start until rearming. A retry entry indicates a repeated request, never proof of a new file.
 
-In 1.4.0 and later, open **Tools → Activity and diagnostics → Control history** while the module is still powered. Use USB and refresh the status. The Python manager also shows this information. Firmware before 1.4.0 can still connect but cannot report this history. Wake results and status recovery require 1.4.1 or later.
+Connect over USB before restarting. Open **Tools → Activity and diagnostics → Control history** and refresh the status. The Python manager also shows this information.
 
 1. Check the last FC response, ARM state and USER switch position. If the switch was waiting for its initial low position, start with it low for at least 200 ms after leaving setup.
 2. Compare the last requested action with anything still pending when setup paused control. A request alone cannot confirm that the camera recorded a clip.
@@ -121,17 +119,7 @@ When finished, **power-cycle the FC** to restore MSP, OSD and USER control. Rest
 
 The module stores basic settings and recording controls together in `settings_v2`. It reads `settings_v1` only when the newer key is absent. If neither exists, it uses the defaults above. A corrupt or unsupported value produces a storage error and blocks BLE startup without erasing pairings. `INFO` reports both active and saved values so a pending restart or failed verification is visible.
 
-Legacy four-byte settings requests preserve the extended options. Eight-byte requests update both parts. In `settings_raw`, bit 19 enables Action 2 automatic video mode. Existing settings default to zero for this bit. The manager requires Action 2 to be selected and `action2_controls=1` before changing it. With `gopro_controls=1`, bits 20–22 select the HiLight USER input and bit 23 disables automatic wake.
-
-## Before downgrading
-
-Older firmware may reject settings or templates it cannot read. Make these changes while the current firmware is still installed.
-
-1. Confirm the camera is idle and no stop is pending. Disable Action 2 automatic video mode, set GoPro HiLight to 0 and enable GoPro auto wake. Select the relevant protocol first if necessary.
-2. Remove tokens the older version does not support, including `{preset}`, `{tags}`, `{eis}`, `{voltage}`, `{bat_temp}`, `{current}` and `{total}` where applicable. Check all four rows.
-3. If the target version lacks Nano support, select a supported camera protocol. Save each change, restart and read back the settings before installing the older image.
-
-Version 1.1 ignores 1.2 settings. Do not rely on Link Pause surviving a downgrade or rollback to 1.1.
+Four-byte settings requests preserve the extended options. Eight-byte requests update both parts. In `settings_raw`, bit 19 enables Action 2 automatic video mode. Existing settings default to zero for this bit. The manager requires Action 2 to be selected and `action2_controls=1` before changing it. With `gopro_controls=1`, bits 20–22 select the HiLight USER input and bit 23 disables automatic wake.
 
 ## Four-line OSD
 
@@ -152,7 +140,7 @@ DJI R SDK status expires after 5 seconds, on disconnect or after a command while
 
 ### Storage checks before recording
 
-These checks are included in v1.5.6. A fresh zero free-space reading blocks a new recording even with the low-time threshold and heads-up warnings disabled. An unsupported capacity field stays unknown. If the recording state itself goes stale, controls wait for fresh status.
+A fresh zero free-space reading blocks a new recording even with the low-time threshold and heads-up warnings disabled. An unsupported capacity field stays unknown. If the recording state itself goes stale, controls wait for fresh status.
 
 | OSD or LCD | Meaning |
 | --- | --- |
@@ -181,13 +169,11 @@ Choose **Pause camera link** in the Python manager. The module saves the setting
 
 Choose **Resume camera link** or, outside maintenance, hold BOOT for at least 1.2 seconds but less than 8 seconds and release. The module saves the change before restarting. If saving fails, it stays paused. Return USER to inactive after restart. ARM and Combi use the current armed state and automatic start setting.
 
-## Update and hardware checks
+## Hardware checks
 
-Single-slot 1.0 installations require a full USB installation on the ESP32. With the dual-slot layout from 1.1 or later, use the [update ZIP for your board](build-and-flash.md#release-packages). Record each camera model and firmware version, FC model and Betaflight version. Repeat these checks independently on C3 and C6.
+1. Verify USER1 and two-line OSD defaults. Change the settings, save and check them after a full power cycle. Compare C3 LED brightness at 5%, 25% and 100%.
+2. Switch from two to four lines and back. Check warning priority, line clearing and missing values. Compare readings with the camera in video, photo and slow motion.
+3. Cross warning thresholds in both directions. Include a valid 0% battery reading and a disconnect.
+4. Enable Link Pause in standby. Confirm BLE stays off and the OSD clears across restarts. Resume through the manager and BOOT separately. Check the saved camera and switch position before recording.
 
-1. Verify passthrough, updates and rollback on the 1.1 layout before checking 1.2. Keep separate results for each camera.
-2. Check the original USER and two-line defaults during migration. Save all settings and read them back after a restart and a full power cycle. Compare C3 LED brightness at 5%, 25% and 100%.
-3. Switch from two lines to four and back. Check line lengths, clearing and warning priority. Compare times, formats, capacity and units against the camera in video, photo and slow motion. Confirm stale values disappear on disconnect.
-4. Cross the warning thresholds in both directions. Verify recovery, valid 0% battery readings and clearing on disconnect against the camera.
-5. Pause in standby. Check BLE stays off, OSD clears and indicators agree across power cycles. Resume from the manager and BOOT separately. Confirm pairings remain, an initially active USER does not start recording, and unsafe or unresolved camera states block changes.
-6. On a recovery bench, test interrupted saves and updates, retries, wrong-board packages, profile retention and rollback. Measure free heap, the largest available block and task stack usage under load.
+See the [recording tests](recording-completion-plan.md) and [update and recovery tests](passthrough-audit.md).

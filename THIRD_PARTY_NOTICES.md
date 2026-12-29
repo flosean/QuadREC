@@ -20,7 +20,7 @@ The C6 [display component](components/waveshare_c6_lcd/README.md) contains six f
 
 - Copyright 2026 Waveshare. See the [Waveshare notice](components/waveshare_c6_lcd/WAVESHARE-LICENSE.txt).
 - `Vernon_ST7789T.c` and `Vernon_ST7789T.h` retain the 2021–2022 Espressif Systems (Shanghai) CO LTD headers.
-- The [Apache License 2.0](components/waveshare_c6_lcd/LICENSE.Apache-2.0) is included. Each modified driver file identifies the RotorREC changes.
+- The [Apache License 2.0](components/waveshare_c6_lcd/LICENSE.Apache-2.0) is included. Each modified driver file carries a notice describing the changes.
 
 ### Action 2 test data
 

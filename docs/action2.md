@@ -16,7 +16,7 @@ Set the camera to video. Once the camera reports standby, briefly press BOOT or 
 | `!STORAGE FULL` | Free space on the active storage medium before starting another recording. You can still request a stop. |
 | `!CHECK STORAGE` | The camera reports zero total and available space. Check the selected medium. |
 
-Before starting, QuadREC checks the active medium with `02/71` after any switch to video. It waits up to about 500 ms. A failed write, rejected or malformed response, or timeout after a prior valid capacity reply in this session blocks that start. A silent camera that has never supplied capacity this session keeps the legacy recording path. Stopping skips the query.
+Before starting, QuadREC checks the active medium with `02/71` after any switch to video. It waits up to about 500 ms. A failed write, rejected or malformed response, or timeout after a prior valid capacity reply in this session blocks that start. If the camera has never reported capacity this session, silence alone does not block a start. Stopping skips the query.
 
 ### Switch from photo standby to video
 

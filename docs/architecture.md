@@ -118,7 +118,7 @@ C3 builds exclude display dependencies. The C3-Zero wrapper delegates to the `c3
 - The standalone desktop pages use the same source modules via an import map. [build_configurator.py](../tools/build_configurator.py) collects the dependencies for each page. The ESP serves the main page and its modules directly. The separate Betaflight tool requires desktop USB.
 - Betaflight OSD placement uses the same coordinates for preview and overlap checks. Placement on the FC is independent of the four text templates stored on QuadREC. An unchanged preview cannot trigger an EEPROM save.
 
-See the [setup and reliability review](setup-review.md) for the implementation choices, remaining risks and bench checks.
+See the [configurator review checklist](setup-review.md) for UI regression checks.
 
 ### `components/dji_camera_sdk`
 
@@ -140,6 +140,6 @@ The board's ST7789 and LVGL port, including the rotated 34-pixel offset, 320x20 
 
 Keep new protocol implementations behind the existing connect, explicit recording request and state-query interface. Each Flight board image includes all four adapters. The Flight manager saves the selected protocol in NVS and restarts the ESP. Remote has a separate picker and explicitly selects one saved peer at a time. See [camera settings](camera-settings.md) for Flight controls and [Remote](remote.md) for the handheld test matrix.
 
-## QuadREC compatibility with RotorREC
+## Flight protocol identifiers
 
-Version 1.5.1 changes the public name. Protocol v1 keeps `RREC` framing, the `RotorREC` product ID in device replies and update manifests, the `rotorrec_*` ESP application names and the `X-RotorREC` Wi-Fi header. Keep these identifiers stable so existing updaters can install and verify new images. The NVS namespaces, partition layout and board checks are unchanged. The visible hotspot prefix and GoPro pairing name use QuadREC.
+Keep the device ID, application names, packet framing, Wi-Fi header and NVS keys consistent across firmware and tools. See [board identities and partition layouts](../tools/firmware_images.py) and the [management protocol](passthrough.md#developer-protocol-and-tests).

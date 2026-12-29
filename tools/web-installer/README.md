@@ -1,8 +1,8 @@
 # Hosted firmware installer
 
-[Publish configurator](../../.github/workflows/pages.yml) builds both catalogs from the stable tags in [config/releases.json](../../config/releases.json). A change to this file or the site on main triggers a build. A manual run on main also works. Publishing a GitHub release alone leaves the installed site unchanged.
+[Publish configurator](../../.github/workflows/pages.yml) builds the enabled catalogs from the stable tags in [config/releases.json](../../config/releases.json). Push site or release selection changes to `main` or run the workflow manually on `main`. Publishing a release alone leaves the site unchanged.
 
-Upload the USB, update, notices, offline configurator and checksum assets to the Flight draft. From v1.5.6 onward, include `QuadREC-X.Y.Z-r5-update.zip` for Mini R5. It keeps the `rotorrec_c3_mini_r4` application ID and is only available through OTA. USB detection remains limited to C3-Zero and C6-LCD. Verify the finished release before changing its `vX.Y.Z` pin.
+Include the C3 and C6 USB and update packages, offline configurator, notices and checksums in the Flight release. For Mini R5, include `QuadREC-X.Y.Z-r5-update.zip` (application ID `rotorrec_c3_mini_r4`, OTA only). USB detection covers C3-Zero and C6-LCD. Verify the finished release before changing its `vX.Y.Z` pin.
 
 Remote uses `remote-vX.Y.Z` and must be published with GitHub's `make_latest=false` so the repository's Latest remains Flight. Keep the Remote pin at `null` until hardware acceptance and recovery checks are complete.
 

@@ -64,7 +64,7 @@
         <details id="first-use"><summary><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M12 6.5C9.6 4.7 6.2 4.1 2 5v13c4.2-.9 7.6-.3 10 1.5 2.4-1.8 5.8-2.4 10-1.5V5c-4.2-.9-7.6-.3-10 1.5Zm0 0v13"/></svg>First installation or reconnecting?</summary>
           <label class="check"><input id="direct" name="direct" autocomplete="off" type="checkbox"><span>Already in passthrough mode<small>Use only if the same FC stayed powered after a previous connection.</small></span></label>
           <label class="check"><input id="standard-ota" autocomplete="off" type="checkbox"><span>Use standard USB updates<small>Keep 115200 baud and skip compression if your flight controller has trouble switching speeds.</small></span></label>
-          <ol><li>New boards and version 1.0 need a full dual-slot installation via ESP USB. With power off, cross TX and RX and connect ground and power.</li>
+          <ol><li>Use ESP32 USB for first installation on C3-Zero or C6-LCD. For setup and updates, use FC USB. With power off, cross TX and RX and connect ground.</li>
             <li>In Betaflight, enable MSP at 115200 on the wired UART. Assign USER1 to a two-position switch for the default mode. Place Custom Messages 1 and 2 in the OSD.</li>
             <li>After setup, remove all FC power including USB. On restart, keep the switch low, check live OSD and verify start and stop on the camera. Wait for the file to finish saving.</li></ol>
         </details>
@@ -106,7 +106,7 @@
             <div class="actions"><button id="cancel-scan">Cancel</button><button id="choose-camera" class="primary" disabled>Pair selected camera</button></div>
           </dialog>
           <p id="nano-hint" class="hint" hidden>Wake the Osmo Nano manually. QuadREC cannot wake it automatically. You may need to attach the Vision Dock to confirm the code the first time you pair.</p>
-          <p id="nano-update" class="hint" hidden>Update the module firmware to select DJI Osmo Nano.</p>
+          <p id="nano-update" class="hint" hidden>This module does not report Osmo Nano support.</p>
         </div>
         <div id="readings" class="readings">
           <div><small><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h14q2 0 2 2v8q0 2-2 2H3q-2 0-2-2V8q0-2 2-2M22 10v4M5 10v4m3-4v4m3-4v4m3-4v4"/></svg>Battery</small><strong id="battery">—</strong></div>
@@ -187,7 +187,7 @@
           <div class="card">
             <h2>Camera link</h2>
             <label id="action2-option" class="check" hidden><input id="action2-auto-video" name="action2-auto-video" autocomplete="off" type="checkbox" disabled><span>Switch Action 2 to video automatically<small>When you start recording, switch an idle camera from photo to video. Recording waits for confirmation.</small></span></label>
-            <p id="action2-update" class="hint" hidden>Update the module firmware to enable automatic video mode on Action 2.</p>
+            <p id="action2-update" class="hint" hidden>Automatic video mode is unavailable on this module.</p>
             <label class="check"><input id="heads-up" name="heads-up" autocomplete="off" type="checkbox" checked><span>Show camera alerts<small>Critical errors such as recording failures always appear.</small></span></label>
             <label class="check"><input id="link-pause" name="link-pause" autocomplete="off" type="checkbox"><span>Link Pause<small>Let your phone connect to the camera. Save and restart to pause Bluetooth and recording controls. Pairing is kept. Turn this off and restart to resume.</small></span></label>
             <details id="advanced"><summary><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 7h3m5 0h11m-19 10h11m5 0h3"/><circle cx="8" cy="7" r="2.5"/><circle cx="16" cy="17" r="2.5"/></svg>Warning thresholds and LED</summary>
@@ -206,7 +206,7 @@
     <section id="layout" hidden>
       <div class="section-heading"><h1>Goggle display</h1><span class="label">16 characters per line</span></div>
       <p class="hint">Choose a preset, insert a field at the cursor or type a template. Blank lines use the built-in layout. Alerts and stop countdowns take over line 1.</p>
-      <p class="hint" id="layout-hint" hidden>Update the firmware to edit the goggle display.</p>
+      <p class="hint" id="layout-hint" hidden>OSD layout editing is unavailable on this module.</p>
       <fieldset id="layout-controls" disabled><legend class="sr-only">OSD layout</legend>
         <div class="columns">
           <div class="card">

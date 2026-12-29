@@ -66,22 +66,13 @@ The S3 uses a 16 MiB flash layout with two 0x7f0000 application slots. An applic
 
 ## Software verification
 
-Integration with Flight 1.5.6 preserved all three entries in the [Flight catalog](../config/releases.json). C3-Zero and C6-LCD have USB and OTA packages. Mini R5 retains its Mini R4 application identity and OTA-only package. All 88 web tests and seven release-selection tests passed. All 33 staged files matched the previous 1.5.6 site after normalizing text line endings. The firmware files and ZIPs matched byte for byte.
+The [Flight 1.5.6 release](verification-status.md) and Remote development builds have separate test results. The public installer serves Flight only.
 
-The earlier camera extraction checks on 2026-12-29 used Flight 1.5.5 commit `20413a1` as the baseline. The comparison uses the same ESP-IDF 5.5.5 toolchain and board profiles. All four partition-table hashes matched their baselines.
+- The S3 firmware built with ESP-IDF 5.5.5 from the workspace and a clean source export. Each image passed its own package and ELF checks. The Windows builds produced identical results for all 22 simulator screenshots.
+- Seven native programs cover the controller and transports, including 26 startup scenarios. A mock radio ran 20 Action 2 start/stop cycles and ten round trips each for two Action 2 cameras, Action 2/GoPro, Action 2/Nano and R SDK/GoPro.
+- Tests inject stale events, missing replies, late shutters, failed writes and cancellation. The timing reader has three tests with synthetic timestamps.
 
-The software at `5c240cf` also built from a fresh Git export with no generated project files. Both Windows builds produced the same 22 BMP captures. Each S3 build passed its own package and ELF checks. The workspace application was 1,369,808 bytes and the clean export was 1,369,824 bytes. Record the checksum of the exact image used for any hardware run.
-
-| Flight profile | Baseline app bytes | Shared build app bytes | Static RAM change |
-| --- | ---: | ---: | ---: |
-| C3-Zero | 1,660,848 | 1,660,560 | +16 B DRAM |
-| C6-LCD | 2,130,112 | 2,129,808 | 0 B DIRAM |
-| C3 Mini R1 | 1,660,880 | 1,660,592 | +16 B DRAM |
-| C3 Mini R4 | 1,657,248 | 1,656,960 | +16 B DRAM |
-
-- Flight passed 22 native test programs, 47 manager tests, one GUI test and 83 web checks. All 32 files in the offline Flight site matched the pre-change build byte for byte. Five release-selection tests cover independent upgrades, rollbacks, checksums, metadata and cross-product rejection.
-- Remote passed seven native programs including 26 normal and pending boot scenarios. The worker used a mock radio for 20 Action 2 start/stop cycles and ten round trips each for two Action 2 cameras, Action 2/GoPro, Action 2/Nano and R SDK/GoPro. The tests inject stale events, missing replies, late shutters, failed writes and cancellation. No physical clips were created.
-- The Windows executable runs an additional LVGL interaction scenario. The log reader has three tests using synthetic timestamps. Touch alignment, key polarity, battery reporting, BLE timing, file integrity, power use and recovery still need real devices.
+No physical clips were created. Record the exact image checksum for [first-board testing](remote-bringup.zh-TW.md). Verify touch, keys, battery, Bluetooth timing, recorded files, power use and recovery on hardware.
 
 ## Bench logging
 

@@ -6,11 +6,7 @@ The GoPro adapter uses the official Open GoPro BLE interface. It implements scan
 
 The camera must provide Open GoPro API 2.0, the FEA6 control/query service, GP-0090 management service and the documented one-byte or two-byte status queries. Consult the [official supported-camera list](https://gopro.github.io/OpenGoPro/docs/) for model and minimum firmware requirements. Legacy undocumented GoPro control and Wi-Fi/HTTP control are outside this implementation.
 
-All supported adapters are now included in each board image. Action 2 remains the default; select `gopro` using the [passthrough manager](passthrough.md). The ESP restarts and initializes only the selected BLE adapter. No GoPro-specific build or menuconfig choice is needed.
-
-## Build
-
-Use the standard board build and initial USB installation described in [building and flashing](build-and-flash.md). Old GoPro-only single-app builds also require this one-time migration before UART updates work.
+Every [Flight package](build-and-flash.md#release-packages) includes GoPro. Choose **GoPro** in **Device → Settings** and save if the protocol changes.
 
 ## Pair and operate
 
@@ -18,9 +14,9 @@ Use the standard board build and initial USB installation described in [building
 2. Select GoPro in QuadREC and restart the ESP. It scans, bonds, discovers characteristics and restores response notifications. Session setup checks hardware readiness/API version, identifies a third-party client and finishes pairing through camera management.
 3. Select **Video** on the camera. On Mission cameras, use Standard Video for the first test. Photo and timelapse modes block recording commands. Configure video settings on the camera.
 4. Short-press BOOT to start/stop, or use the existing Betaflight USER switch. The USER switch still needs its initial inactive position. OSD reports actual encoding state and battery percentage.
-5. When idle or offline, [choose the GoPro by address over USB](passthrough.md#choose-a-specific-camera) on supported firmware. Holding BOOT for 1.2 seconds starts automatic pairing instead. Recording, saving, a pending command or unknown connected state blocks re-pairing. QuadREC 1.5.6 keeps the previous address and bond during discovery and saves the new target after it receives camera status. The DJI profile is separate. Published v1.3.0 clears the old GoPro target and bond at the start of a new search.
+5. To replace the camera, [choose its address over USB](passthrough.md#choose-a-specific-camera) while idle or offline. Alternatively, hold BOOT for 1.2 to under 8 seconds and release for automatic pairing. Recording, saving, pending commands and unknown connected status block pairing. QuadREC retains the saved address and bond during discovery and saves the new target after receiving camera status.
 
-A saved GoPro reconnects automatically after link loss or module restart. Reconnection scans for its stored BLE address; a camera that changes its address or resets pairing may need another BOOT hold and pairing-mode setup. Auto wake is enabled by default. A BLE connection can wake a sleeping GoPro while it still advertises. Disable **GoPro auto wake** to accept only positively identified awake v2/v3 advertisements. This can exclude older cameras. A camera that stops advertising needs manual wake.
+A saved GoPro reconnects automatically after link loss or module restart. Reconnection scans for its stored BLE address; a camera that changes its address or resets pairing may need another BOOT hold and pairing-mode setup. Auto wake is enabled by default. A BLE connection can wake a sleeping GoPro while it still advertises. Disable **Wake GoPro automatically** to accept only positively identified awake v2/v3 advertisements. This can exclude older cameras. A camera that stops advertising needs manual wake.
 
 ### HiLight
 

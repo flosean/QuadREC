@@ -1,92 +1,70 @@
-# Building and flashing
+# QuadREC Flight 1.5.6
 
 ## Release packages
 
-Download the firmware for your board from [QuadREC v1.5.6 on GitHub](https://github.com/flosean/QuadREC/releases/tag/v1.5.6). All boards support the same camera protocols. Each needs its own firmware image.
+Use the [web installer](https://flosean.github.io/QuadREC/install.html) for first installation or recovery on a Waveshare board. For an installed module, use [FC USB updates](../tools/web-configurator/README.md#update-the-module). For manual installation, choose the file that matches your board.
 
-| Board | Blank board, migration from 1.0 or USB recovery | Existing dual-slot installation (1.1 or later) |
+| Board | First installation or recovery via ESP32 USB | Update via FC USB or module Wi-Fi |
 | --- | --- | --- |
-| Waveshare ESP32-C3-Zero (4 MB) | `QuadREC-1.5.6-c3-usb.zip` | `QuadREC-1.5.6-c3-update.zip` |
-| Waveshare ESP32-C6-LCD-1.47 (8 MB) | `QuadREC-1.5.6-c6-usb.zip` | `QuadREC-1.5.6-c6-update.zip` |
-| Mini R5 prototype (Mini R4 firmware ID) | No USB package | `QuadREC-1.5.6-r5-update.zip` |
+| ESP32-C3-Zero · 4 MB | [C3 USB](https://github.com/flosean/QuadREC/releases/download/v1.5.6/QuadREC-1.5.6-c3-usb.zip) | [C3 update](https://github.com/flosean/QuadREC/releases/download/v1.5.6/QuadREC-1.5.6-c3-update.zip) |
+| ESP32-C6-LCD-1.47 · 8 MB | [C6 USB](https://github.com/flosean/QuadREC/releases/download/v1.5.6/QuadREC-1.5.6-c6-usb.zip) | [C6 update](https://github.com/flosean/QuadREC/releases/download/v1.5.6/QuadREC-1.5.6-c6-update.zip) |
+| Mini R5 prototype · 4 MB | No USB installer | [R5 update](https://github.com/flosean/QuadREC/releases/download/v1.5.6/QuadREC-1.5.6-r5-update.zip) |
 
-Use the flight controller connection for Mini R5. The C3-Zero package uses different pins and a different application identity.
+**Mini R5 uses the Mini R4 firmware ID.** Update through the FC. Never install the C3-Zero image on a Mini.
 
-Compare the ZIP's SHA-256 hash with its entry in `SHA256SUMS.txt` before installing. In PowerShell, for example, run `Get-FileHash -Algorithm SHA256 .\QuadREC-1.5.6-c3-usb.zip` for the C3 USB package. If the hashes differ, stop and download the file again. Keep `QuadREC-1.5.6-notices.zip` with any firmware you redistribute. See the [third-party notices](../THIRD_PARTY_NOTICES.md#before-distributing-firmware).
+Compare downloads with [SHA256SUMS.txt](https://github.com/flosean/QuadREC/releases/download/v1.5.6/SHA256SUMS.txt). In PowerShell, run `Get-FileHash -Algorithm SHA256 .\QuadREC-1.5.6-c3-usb.zip` with the correct filename. Stop if the hash differs. Include the [notices archive](https://github.com/flosean/QuadREC/releases/download/v1.5.6/QuadREC-1.5.6-notices.zip) when redistributing firmware.
 
 ### Install over ESP32 USB
 
-1. Extract the matching **USB ZIP**, preserving its directory structure. Open the included `INSTALL.md` and follow its setup instructions.
-2. Connect the ESP32 directly to the computer. Close any serial monitor and identify the ESP32 port.
-3. From the extracted directory containing `flash_args`, run the flash command in `INSTALL.md` with that port. The ESP-IDF argument file supplies flash settings and offsets for `bootloader/bootloader.bin`, `partition_table/partition-table.bin`, `ota_data_initial.bin` and the board's `rotorrec_esp32c3.bin` or `rotorrec_esp32c6.bin`. Keep these files together. The app alone cannot install or migrate the partition layout.
-4. Wait for flash verification to finish. Restart the board and check the USB log for `QuadREC 1.5.6`. Continue with [Betaflight setup](user-journey.md#3-configure-betaflight).
+1. Remove propellers, disconnect the flight battery and close any serial monitor. Connect the ESP32 directly by USB and confirm the board label.
+2. Extract the **USB ZIP**. Keep the folder structure and run the command in `INSTALL.md` from the directory containing `flash_args`. The full installation writes the bootloader, partition table, OTA data and application.
+3. Wait for verification. Restart with BOOT released, confirm `QuadREC 1.5.6` in the USB log and [configure Betaflight](user-journey.md#3-configure-betaflight).
 
-### Update a dual-slot installation
+If automatic download fails, hold BOOT, press and release RESET, then release BOOT. Check whether the serial port changed. A full chip erase removes settings and saved pairings.
 
-Keep the matching **update ZIP** intact. Connect the [wired manager](passthrough.md#update-packages) or [web configurator](../tools/web-configurator/README.md) through the flight controller's USB port. The web configurator also supports Wi-Fi maintenance on the ground. Select the update ZIP, let the module restart and wait for verification of the version and ELF fingerprint. This updates the inactive application slot and preserves the existing partition layout.
+### Update an installed module
 
-## Toolchain
-
-To build from source, use ESP-IDF v5.5.5. Open the ESP-IDF terminal or run your SDK's export script so that `idf.py`, Python, CMake, Ninja and the RISC-V compiler are available.
-
-### Application optimization and build cache
-
-With IDF's default debug optimization profile, QuadREC uses `-O2` for C sources in `main` and `dji_camera_sdk`. IDF libraries, the bootloader, assertion level, watchdogs and CPU clock still use the board configuration. A non-default IDF optimization profile takes precedence. To step through the application at IDF's original optimization level, configure the same build directory with `-DQUADREC_OPTIMIZE=OFF`.
-
-When available, ccache caches those two components. A first build must populate the cache. Rebuilding matching objects can then skip compilation. Ninja can already skip unchanged files. An existing compiler launcher or IDF-wide ccache setting takes precedence. Use `-DQUADREC_CCACHE=OFF` to disable the project launcher. CMake remembers both switches per build directory. Pass `ON` to restore either default.
+Keep the **update ZIP** intact. Select it in the [configurator](../tools/web-configurator/README.md#update-the-module) or [Python manager](passthrough.md#update-packages). Keep power connected until the module restarts and the tool verifies the version and build fingerprint.
 
 ## Board builds and first USB installation
 
-Use a fresh build directory for each board. Old configurations may still target a single-app layout. The build rejects missing rollback, a wrong partition CSV or nonstandard board UART/Flash settings.
+Use ESP-IDF v5.5.5 with its RISC-V tools. For the exact release source, check out [tag v1.5.6](https://github.com/flosean/QuadREC/tree/v1.5.6). The [Remote S3 build](remote.md) has its own project and toolchain.
+
+In an ESP-IDF PowerShell terminal, run the command for your board from the repository root.
 
 ```powershell
 .\tools\passthrough.ps1 -Board c3
 .\tools\passthrough.ps1 -Board c6
+.\tools\passthrough.ps1 -Board r4
+```
+
+The `r4` profile builds the Mini R5 application. Use separate build directories. C6 downloads LVGL on the first build. C3 builds exclude LCD dependencies.
+
+To flash a C3-Zero from source, replace `COMxx` with the ESP32 port. For C6-LCD use `-Board c6`. Exit the monitor with **Ctrl+]**.
+
+```powershell
 .\tools\passthrough.ps1 -Board c3 -IdfArguments @('-p','COMxx','flash','monitor')
 ```
 
-Select `c3` for C3-Zero or `c6` for the LCD board. The existing `c3-zero.ps1` wrapper also uses the C3-Zero build directory. You can also run `idf.py` directly in an ESP-IDF shell.
+For other ESP-IDF shells, the equivalent Waveshare builds are
 
 ```sh
 idf.py -B build-passthrough-c3 -DIDF_TARGET=esp32c3 -DSDKCONFIG=build-passthrough-c3/sdkconfig -DSDKCONFIG_DEFAULTS=config/sdkconfig.c3-zero.defaults build
 idf.py -B build-passthrough-c6 -DIDF_TARGET=esp32c6 -DSDKCONFIG=build-passthrough-c6/sdkconfig -DSDKCONFIG_DEFAULTS=sdkconfig.defaults build
 ```
 
-Component Manager downloads LVGL on the first C6 build. C3 excludes LCD dependencies and disables Component Manager.
-
-## Output and version
-
-`version.txt` supplies the firmware version, `1.5.6` for release **v1.5.6**. Application files are `rotorrec_esp32c3.bin` and `rotorrec_esp32c6.bin`. The update receiver checks the app descriptor against the board identity. Each image contains all camera adapters. The selection is stored in NVS.
-
-For a first installation from source, `idf.py flash` or the wrapper above writes the bootloader, partition table, initial OTA metadata and app. Avoid `erase-flash` to retain existing pairing profiles. NVS remains at 0x9000 with size 0x6000.
-
-To package a local build for later updates, run the command for your board.
-
-```sh
-python tools/rotorrec_manager.py pack build-passthrough-c3/rotorrec_esp32c3.bin build-passthrough-c3/quadrec-c3-update.zip
-python tools/rotorrec_manager.py pack build-passthrough-c6/rotorrec_esp32c6.bin build-passthrough-c6/quadrec-c6-update.zip
-```
-
-The update ZIP contains only the application and its manifest. When sharing a build, supply [third-party notices](../THIRD_PARTY_NOTICES.md#before-distributing-firmware) alongside the ZIP. See [passthrough setup](passthrough.md).
-
-## Flashing and monitoring
-
-Replace `PORT` or `COMxx` with the actual serial port. Exit the monitor with Ctrl+]. If automatic download mode fails, hold BOOT, press and release RST, then release BOOT.
-
-## LCD board requirements
-
-- Physical panel: 172x320; application display: 320x172 landscape.
-- LVGL rotation: `LV_DISP_ROT_270`; apply the 34-pixel offset on the Y axis after rotation.
-- Draw buffer: 320x20 pixels; initialize SPI2 and use a 40 MHz LCD clock.
+The root [CMake project](../CMakeLists.txt) reads [version.txt](../version.txt) and checks the board pins, partition layout and rollback configuration. In the default IDF debug profile it uses `-O2` and optional ccache for application components. Use `-DQUADREC_OPTIMIZE=OFF` or `-DQUADREC_CCACHE=OFF` to disable them. See [packaging a local update](passthrough.md#update-packages).
 
 ## Host tests
 
-On Windows use Visual Studio C++ Build Tools, the Windows SDK and a Python environment with pyserial on PATH. The GUI check requires Tk. The web tests use Node.js.
+Use Visual Studio C++ Build Tools, the Windows SDK, Python 3.10+ with Tk and Node.js 24. From the repository root run
 
 ```powershell
+python -m pip install pyserial==3.5
 .\tools\test-all.ps1
 python tests/test_manager_gui.py
 node --test tests/test_web_configurator.mjs tests/test_bf_setup.mjs
+python tests/test_release_selection.py
 ```
 
-Host tests and build commands do not flash hardware. See [verification status](verification-status.md) for hardware results.
+[Website tests](../tools/web-installer/README.md) include the published packages. See [verification status](verification-status.md) for physical checks.

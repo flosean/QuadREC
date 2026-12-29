@@ -1,44 +1,14 @@
-# Betaflight passthrough: camera selection and firmware updates
+# Flight controller USB management
 
-Connect the computer to the **flight controller (FC) USB port** and select that port in the manager. Betaflight serial passthrough sends settings and firmware to QuadREC over its existing UART1 wiring. The manager works without BOOT or EN wiring and leaves the ESP ROM downloader unused.
+Betaflight forwards settings and updates over the existing UART. Connect **flight controller (FC) USB**. Use ESP32 USB for [installation, recovery](build-and-flash.md#release-packages) and logs. No BOOT or EN wiring is required.
 
-QuadREC v1.5.6 supports saved USER assignments, recording modes, delayed stops, OSD templates, C3 LED brightness, battery and telemetry warnings, Link Pause and reset operations. See [camera settings](camera-settings.md) for commands and restart checks. If you already have the dual-slot layout from 1.1 or later, go straight to [update packages](#update-packages).
-
-The Python manager offers a wired GUI and CLI. [Wi-Fi maintenance](../tools/web-configurator/README.md#use-wi-fi-on-a-phone) uses the same update package. Camera and FC control are suspended in Wi-Fi mode.
-
-The board builds and automated tests pass. The [verification log](verification-status.md) tracks the remaining physical tests for FC passthrough, camera switching, power loss and rollback.
-
-## First installation / migration from 1.0
-
-For a blank board or a single-slot installation, use the [USB release package](build-and-flash.md#release-packages) for your board and follow its `INSTALL.md` with the ESP32 connected directly over USB. To build from source instead, run the following commands in an ESP-IDF PowerShell terminal.
-
-```powershell
-.\tools\passthrough.ps1 -Board c3
-.\tools\passthrough.ps1 -Board c3 -IdfArguments @('-p','COMxx','flash')
-```
-
-Use `-Board c6` for the Waveshare C6-LCD-1.47. This installs bootloader, partition table, initial OTA metadata and application. It preserves the NVS region; do not erase all Flash unless intentionally clearing profiles. An app-only `.bin` cannot migrate 1.0. Keep ESP USB accessible for recovery if no application can run.
-
-Fixed supported wiring (3.3V UART, 115200, 8N1):
-
-| Board | ESP TX → FC RX | ESP RX ← FC TX | Flash |
-| --- | --- | --- | --- |
-| C3-Zero | GP0 | GP1 | 4 MB |
-| C6-LCD-1.47 | GPIO18 | GPIO19 | 8 MB |
-
-Use common ground and an FC UART with MSP enabled at 115200. Some FCs do not supply this peripheral from USB; provide its normal regulated supply when needed. Bench operation only, with propellers removed.
+Remove the propellers, disarm the FC and stop recording. Check [wiring and MSP at 115200](betaflight-setup.md#default-wiring) and module power. Close Betaflight Configurator and any serial monitors.
 
 ## Open the Chrome configurator
 
-Open the [hosted configurator](https://flosean.github.io/QuadREC/) in desktop Chrome or Edge, or use the [offline ZIP](https://github.com/flosean/QuadREC/releases/download/v1.5.6/QuadREC-1.5.6-configurator.zip). To run the source locally, start a static server from the repository root.
+Use the [online configurator](https://flosean.github.io/QuadREC/) in Chrome or Edge or follow the [offline and Wi-Fi instructions](../tools/web-configurator/README.md). For a source checkout, run `python -m http.server 8000 --bind 127.0.0.1 --directory tools/web-configurator` and open [localhost](http://127.0.0.1:8000/).
 
-```sh
-python -m http.server 8000 --bind 127.0.0.1 --directory tools/web-configurator
-```
-
-For a local server, open `http://127.0.0.1:8000`. In the configurator, select the FC serial port and the wired UART, then connect. A blank UART selects only a single eligible MSP UART. The browser handles the same camera selection, pairing, USER/OSD/LED/battery/Link Pause settings and update ZIPs as the Python manager. See the [browser guide](../tools/web-configurator/README.md) for reconnect, cancellation and test instructions. A hosted copy requires HTTPS. The ESP USB console is not this management port.
-
-The 1.5.6 web and Python tools recognize numeric port IDs, named UARTs and per-slot MSP settings. If Betaflight omits the baud rate, the tool reads the selected slot with a command such as `get msp_2_baud`. It only opens passthrough after confirming MSP at 115200 on the selected hardware UART. The check leaves the FC settings unchanged.
+The browser and Python tools recognize numeric ports, named UARTs and per-slot MSP settings. When Betaflight omits a baud rate, they check the selected slot before opening passthrough. They leave FC settings unchanged.
 
 ## Open the Python manager
 
@@ -49,37 +19,37 @@ python -m pip install pyserial==3.5
 python tools/rotorrec_manager.py gui
 ```
 
-1. Close Betaflight Configurator / serial monitors.
+1. Connect the FC by USB.
 2. Select the FC port and the UART wired to QuadREC. A blank UART field auto-selects only when exactly one hardware UART is configured for MSP. The tool never probes every attached peripheral.
 3. Use **Read status**, **Save camera & restart**, **Pair camera**, or **Update firmware**.
-4. Read status to populate the actual camera selection and settings. After the first connection, the GUI checks “already in passthrough” automatically for subsequent operations. Changing port/UART clears that check; uncheck it manually after power-cycling the same FC.
+4. Read status to populate the actual camera selection and settings. After the first connection, the GUI checks “already in passthrough” automatically for subsequent operations. Changing the port or UART clears that check. Clear it manually after a power cycle.
 5. When finished, power-cycle the **FC** to leave passthrough and restore MSP/OSD/USER control. Restarting only the ESP cannot exit FC passthrough.
 
-If an operation loses its connection, an abandoned session expires in 30 seconds. Reconnect using the already-in-passthrough option, or power-cycle the FC for a fresh connection. A GUI window cannot close during an operation; **Cancel update** stops before committing the image. An in-flight packet may finish first.
+If an operation loses its connection, an abandoned session expires in 30 seconds. Reconnect using the already-in-passthrough option, or power-cycle the FC for a fresh connection. The window stays open during an operation. **Cancel update** stops before commit. An in-flight packet may finish first.
 
 ## Camera selection
 
 | Selection | Meaning |
 | --- | --- |
-| `action2` | DJI Action 2 legacy DUML; default |
-| `dji-rsdk` | DJI public R SDK / existing Action 4 path |
-| `gopro` | Official Open GoPro BLE; hardware validation pending |
+| `action2` | DJI Action 2 DUML (default) |
+| `dji-rsdk` | DJI R SDK for Action 4, Action 5 Pro, Action 6 and Osmo 360 |
+| `gopro` | Open GoPro BLE 2.0. Hardware validation pending |
 | `nano` | [DJI Osmo Nano](osmo-nano.md) experimental DUML. Requires `nano_capable=1`, manual wake and normal video mode. |
 
 Saving writes one NVS setting and restarts the ESP. Only the selected adapter initializes BLE. Each adapter has its own saved target. Changing brands preserves other profiles. GoPro must be in Video mode for recording.
 
 ### Choose a specific camera
 
-Use FC USB with firmware and a configurator from 1.4.0 or later. This feature is unavailable over Wi-Fi. Let startup discovery finish, leave the existing camera idle, wake the replacement and put it in pairing mode. On a fresh module, keep unrelated cameras out of pairing mode during startup. The BOOT button and normal startup still use automatic discovery.
+Pair over FC USB. Exit Wi-Fi maintenance first. Let startup discovery finish, leave the existing camera idle, wake the replacement and put it in pairing mode. On a fresh module, keep unrelated cameras out of pairing mode during startup. The BOOT button and normal startup still use automatic discovery.
 
 - In the browser click **Find cameras**, check the address and choose **Pair selected camera**. In the Python GUI use **Read status**, **Scan nearby**, the device dropdown and **Pair camera**.
 - The five-second scan lists up to eight matching advertisements by signal strength. Nothing is preselected. Names can be missing, shortened or identical. If unsure, switch off other cameras and scan again. Action 2 and R SDK advertisements can overlap. The selected adapter checks the protocol during pairing.
 - Confirm any prompt on the camera. The module verifies the address, address type and live camera status before saving. Cancelling the list or failing verification leaves the saved target intact. After opening the picker, a module without a saved target waits for an explicit pairing request until reboot. A previously connected camera may need to reconnect. A storage error requires checking which camera reconnects after restart.
 - Python scans again when pairing and matches the full address and type. If a random address changes, rescan. The type suffix is `/0` for public or `/1` for random.
 
-Management pauses automatic recording commands and button actions. It does not send STOP on connection or disconnection. Camera changes, reboot and update are rejected while recording, saving or a camera command is pending. Unresolved recording-unknown/stop-failed feedback also blocks these operations after disconnection. A camera can still be operated physically; keep it idle during maintenance. Known armed/failsafe or stale FC state rejects a new management session without suspending flight operation.
+Management pauses automatic recording commands and button actions. It does not send STOP on connection or disconnection. Camera changes, reboot and update are rejected while recording, saving or a camera command is pending. Unresolved recording-unknown/stop-failed feedback also blocks these operations after disconnection. Keep the camera idle during maintenance. Known armed/failsafe or stale FC state rejects a new management session without suspending flight operation.
 
-CLI equivalents (global options precede the command):
+Place global options before the CLI command.
 
 ```sh
 python tools/rotorrec_manager.py --port COM7 --uart 2 info
@@ -88,13 +58,11 @@ python tools/rotorrec_manager.py --port COM7 --direct scan
 python tools/rotorrec_manager.py --port COM7 --direct pair --address AA:BB:CC:DD:EE:FF/1
 ```
 
-`--direct` means the FC is already forwarding this UART. Select the FC USB port. Replace the example address with a result from `scan`. Python waits up to 140 seconds after selecting a camera or 120 seconds for legacy pairing. Confirm recording separately on the camera.
-
-**Published v1.3.0** uses `pair` with only the intended camera in pairing mode. A fresh GoPro search on that firmware removes the saved address and Bluetooth bond and requires `pair --confirm`. A request with `--address` fails on older firmware without starting a legacy search.
+`--direct` means the FC is already forwarding this UART. Select the FC USB port. Replace the example address with a result from `scan`. Python waits up to 140 seconds for a selected camera. Confirm recording separately on the camera.
 
 ## Update packages
 
-For an existing dual-slot installation, download the [v1.5.6 update ZIP for your board](build-and-flash.md#release-packages). Keep the ZIP intact and select it in the manager. The full USB installation package cannot be used for this step.
+Download the [v1.5.6 update ZIP for your board](build-and-flash.md#release-packages). Keep the ZIP intact and select it in the manager. The full USB installation package cannot be used for this step.
 
 If you built the firmware locally, use `pack` to create an update ZIP. The second command sends it through the FC on COM7, UART2. Substitute your port and UART or use `--direct` if the FC is already in passthrough.
 
@@ -109,14 +77,14 @@ The standard transfer uses up to 1024 bytes per packet and incremental erase. Bo
 
 ### USB update baseline from 1.5.6
 
-Keep protocol and layout at 1. The hosted and offline configurators select features from the **running** module's INFO response. With no `fast_ota: 1` capability, the first upgrade uses BEGIN/DATA at 115200. The Python manager, Wi-Fi and the manual standard-speed option continue to use that format.
+Keep protocol and layout at 1. The web configurator checks `fast_ota: 1` in the running module’s INFO response before negotiating faster USB transfers. The Python manager, Wi-Fi and the standard USB option use BEGIN/DATA. Standard wired transfers run at 115200.
 
 1. Verify the selected MSP UART at 115200. Request `serialpassthrough <port> 0 rxtx` for automatic mode. Only use high speed if Betaflight confirms variable USB line coding. Never save a different MSP speed.
 2. Send OTA_BAUD (26) with a little-endian 32-bit rate. The module acknowledges at the old rate. Reopen the same USB port at 921600 and verify OTA_PROBE (27) returns that rate. Before writing, a 3-second idle guard restores 115200. After a failed probe, re-establish communication before starting an update. A fixed-rate link can still send compressed blocks.
 3. Z_BEGIN (28) takes the ordinary 104-byte header with the original image size and digest. The receiver allocates temporary buffers before erasing the inactive image range. Each independent zlib stream expands to 16384 bytes except for the final, possibly shorter block. Z_DATA (29) and Z_LAST (30) carry a 32-bit absolute compressed-byte offset followed by up to 1024 bytes. Z_LAST ends each block. Skip compression when unavailable or unhelpful.
 4. END validates the original bytes. Never restart a transfer automatically after an ambiguous commit. Return to 115200 for boot verification. For an identical image with slot reporting, the configurator also checks that the active OTA slot changed.
 
-For future releases, exercise both upgrade paths, a lost acknowledgement, cancellation, an unavailable variable baud rate, Wi-Fi compatibility and a same-image reinstall. Record the elapsed time through reboot verification separately from entering and leaving FC passthrough.
+See [update and recovery tests](passthrough-audit.md) for transfer modes and verification criteria.
 
 An interrupted transfer leaves the selected boot image unchanged. Restart the transfer from the beginning; there is no partial resume. If transfer completion was committed but its reply was lost, the device restarts into the validated image after the session timeout. Both managers wait using a new session and verify the resulting image instead of sending an ambiguous abort. If verification still fails, inspect status before assuming the update failed or succeeded.
 
@@ -144,9 +112,9 @@ BEGIN is `<size:u32, layout:u32, board:char[32], version:char[32], sha256:byte[3
 | 28 Z_BEGIN | Begin a compressed update using the original 104-byte image header. |
 | 29 Z_DATA, 30 Z_LAST | Send an absolute compressed offset followed by a chunk. Use Z_LAST for the last chunk of each zlib block. |
 
-Firmware 1.4.1 adds optional `wake_broadcasts`, `wake_result` and `status_recovery` to diagnostics. These observations cover the current normal boot. The CLI command `python tools/rotorrec_manager.py --port COM7 uart-direction auto` restores automatic pin selection at the next startup. Replace COM7 with your port. The separate `--uart` option selects the FC port.
+The module reports optional `wake_broadcasts`, `wake_result` and `status_recovery` to diagnostics. These observations cover the current normal boot. The CLI command `python tools/rotorrec_manager.py --port COM7 uart-direction auto` restores automatic pin selection at the next startup. Replace COM7 with your port. The separate `--uart` option selects the FC port.
 
-RotorREC 1.4.0 and later advertise `picker_version: 1` in telemetry. Only use the following commands when that flag is present.
+Use these USB commands when telemetry reports `picker_version: 1`.
 
 | Command | USB operation |
 | --- | --- |
@@ -167,4 +135,4 @@ RESET saves the job before replying. Clients read `reset_pending` in INFO, issue
 
 Management tests compile the **actual receiver/state machine** against Windows NVS/OTA fault-injection stubs; native SHA-256 checks use Windows BCrypt. They cover corrupted/random framing, exact replays, settings persistence/failure, concurrent-client rejection, incorrect offset/board/size, hash/write/image-validation/boot-selection failures, cancellation and session expiry. Python tests exercise actual host framing, packages, lost-ACK retransmission, update/reboot verification, cancellation and UART selection. The stubs do not simulate physical Flash/bootloader behavior or BLE.
 
-**Hardware checks remain open on both boards.** Record the FC model, Betaflight version, camera model and firmware. Verify USB migration with saved profiles, passthrough detection, camera selection and pairing, and USER and OSD operation after restarting the FC. Test both update slots, GUI reconnection and cancellation. On a recovery bench, check interrupted transfers, power loss during boot selection and first boot, and rollback from a crashing pending image. Measure free heap and complete 20 recording cycles. See the [hardware checklist](user-journey.md#7-hardware-acceptance-checklist).
+See [verification results](verification-status.md) and the [hardware checklist](user-journey.md#7-hardware-acceptance-checklist).
