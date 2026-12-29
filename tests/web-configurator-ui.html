@@ -199,7 +199,7 @@ try {
   let picks = 0, backgroundPoll;
   const schedule = win.setTimeout.bind(win);
   win.setTimeout = (callback, delay, ...args) => {
-    if (delay === 8000 || delay === 750) { backgroundPoll = callback; return 0; }
+    if (callback.name === 'pollStatus' && [8000, 2000, 750].includes(delay)) { backgroundPoll = callback; return 0; }
     return schedule(callback, delay, ...args);
   };
   Object.defineProperty(win.navigator, 'serial', { value: { requestPort: async () => { picks++; return port; }, addEventListener() {} }, configurable: true });
@@ -254,16 +254,37 @@ try {
   state.rec_test = 1;
   extraTelemetry = {warnings: 0};
   await backgroundPoll();
+  const stableNodes = ['pair-label', 'connection-badge', 'test-status', 'control-snapshot', 'battery', 'osd-preview'];
+  const originalNodes = stableNodes.map(id => $(id).firstChild);
+  const quietRead = backgroundPoll();
+  check(!$('disconnect').disabled && !$('refresh').disabled && !$('save-settings').disabled &&
+    (wifiTest || (!$('pair').disabled && !$('test-recording').disabled)), 'background read keeps actions enabled');
+  await quietRead;
+  check(stableNodes.every((id, i) => $(id).firstChild === originalNodes[i]), 'unchanged poll preserves display nodes');
+  state.battery = 74;
+  await backgroundPoll();
+  check($('battery').textContent === '74 %' && stableNodes.slice(0, 4).every((id, i) => $(id).firstChild === originalNodes[i]),
+    'battery change leaves unrelated labels and history intact');
+  state.battery = 75;
   if (wifiTest) {
     $('test-recording').click();
     check(!testTargets.length && $('test-recording').disabled, 'Wi-Fi never sends recording requests');
   } else {
-    state.rec_test = 0; extraTelemetry = {storage_block: 1, warnings: 2}; await backgroundPoll();
+    state.rec_test = 0; extraTelemetry = {storage_block: 1, warnings: 2};
+    const blockedRead = backgroundPoll();
+    $('test-recording').click();
+    await blockedRead;
+    await until(() => !$('disconnect').disabled);
+    check(!testTargets.length, 'a storage block discovered during a poll prevents a queued start');
     check($('test-recording').disabled && $('test-hint').textContent.includes('SD card full'), 'storage blocks start');
     extraTelemetry = {warnings: 0}; state.rec_test = 1; await backgroundPoll();
     const beforeTest = requests.length;
+    const inFlight = backgroundPoll();
     $('test-recording').click(); $('test-recording').click();
+    await inFlight;
     await until(() => !$('disconnect').disabled);
+    check(requests.slice(beforeTest, beforeTest + 4).join() === [CMD.INFO, CMD.TELEMETRY, CMD.OSD_LAYOUT, CMD.TEST_RECORDING].join(),
+      'click during polling waits for every read before sending one recording request');
     check(testTargets.join() === '1' && $('test-recording').disabled && $('test-status').textContent.includes('Starting'),
       'one explicit start and no success before camera confirmation');
     state.record_result = 0; state.recording = 1; extraTelemetry = {storage_block: 1, warnings: 2};
@@ -346,6 +367,12 @@ try {
     await click('refresh');
     check($('camera-protocol').textContent.includes('Remote · -67 dBm') &&
       !$('link-details').hidden && $('link-snapshot').textContent.includes('2.2 s'), 'live remote identity and reconnection timing');
+    const remote = $('link-snapshot').firstElementChild, battery = $('battery').firstChild;
+    directionDiag.a2.rssi = -70;
+    await backgroundPoll();
+    check($('camera-protocol').textContent.includes('-70 dBm') && $('link-snapshot').textContent.includes('-70 dBm') &&
+      $('link-snapshot').firstElementChild === remote && $('battery').firstChild === battery,
+      'signal changes update the reading without replacing other diagnostics or metrics');
     directionDiag.a2.sender = 2; directionDiag.a2.rssi = -128;
     await click('refresh');
     check($('camera-protocol').textContent.endsWith('App') && !$('link-snapshot').textContent.includes('-67'), 'stale RSSI cleared in App mode');
@@ -621,6 +648,15 @@ try {
       $('control-history').hidden && !$('control-snapshot').textContent,
       'USB failure clears stale telemetry and preflight hints');
     $('direct').checked = true; await click('connect');
+    const beforeRemoval = requests.length;
+    port.controller.error(new Error('unplugged during background read'));
+    const lostPoll = backgroundPoll();
+    $('wifi-info').click();
+    await lostPoll;
+    await until(() => !$('connect').disabled);
+    check(!requests.slice(beforeRemoval).includes(CMD.WIFI_INFO) && $('disconnect').disabled,
+      'failed background read drops the waiting command and releases the connection');
+    $('direct').checked = true; await click('connect');
   }
   await navigate('tools');
   await click('wifi-info');
@@ -659,6 +695,16 @@ try {
     await selectFile(file);
     check($('speed-hint').textContent.includes('921600'), 'TTL update hint describes the negotiated rate');
     state.fast_ota = 1;
+    state.camera_busy = 1;
+    const checkIdle = backgroundPoll();
+    $('flash').click();
+    await checkIdle;
+    await until(() => !$('disconnect').disabled);
+    check($('flash').disabled && $('result').textContent.includes('Wait for standby') &&
+      !requests.slice(before).some(cmd => [CMD.OTA_BAUD, CMD.BEGIN, CMD.Z_BEGIN].includes(cmd)),
+      'pending update stays blocked when the background read reports a busy camera');
+    state.camera_busy = 0;
+    await backgroundPoll();
     await click('flash');
     const ttlRequests = requests.slice(before);
     check(committed && ttlRequests.includes(CMD.OTA_BAUD) && ttlRequests.includes(CMD.OTA_PROBE) &&

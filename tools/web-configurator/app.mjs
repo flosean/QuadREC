@@ -10,7 +10,7 @@ const profileWarning = 'Could not save this camera. Check storage and pair again
 const links = [...document.querySelectorAll('nav a')];
 const phases = ['Starting', 'Idle', 'Searching for camera', 'Awaiting confirmation', 'Connecting to Action 2', 'Confirm pairing on camera', 'Waiting for camera status', 'Connected', 'Reconnecting', 'Camera not found', 'Unsupported camera services', 'Pairing rejected', 'Status subscription failed', 'Link Pause'];
 let transport = null, client = null, current = null, pkg = null, busy = false, flashing = false, cancelRequested = false, poll = null;
-let lastActivity = Date.now(), updating = false;
+let lastActivity = Date.now(), updating = false, reading = null;
 let firmwarePanel;
 const wifiPage = location.hostname === '192.168.4.1' || new URLSearchParams(location.search).get('transport') === 'wifi';
 const supported = wifiPage || (window.isSecureContext && 'serial' in navigator);
@@ -110,12 +110,12 @@ function renderLayout() {
       if (unsupported.length) notes.push('Line ' + (i + 1) + ' · Unavailable on this camera ' + unsupported.join(' '));
     }
   });
-  $('osd-preview').textContent = preview.slice(0, count).map(row => row.text ?? 'Invalid field').join('\n');
-  $('clip-hint').textContent = notes.join('\n');
+  setText('osd-preview', preview.slice(0, count).map(row => row.text ?? 'Invalid field').join('\n'));
+  setText('clip-hint', notes.join('\n'));
   const active = current?.settings_raw === undefined ? null : decodeSettings(current.settings_raw).osd_lines;
-  $('layout-state').textContent = active ? 'On module · ' + active + ' lines / Preview · ' + count +
-    ' lines. Save to apply the line count and templates together.' : '';
-  $('lines-hint').textContent = current?.osd_layout_version === 1 ? '' : 'Position Custom Messages 1–' + count + ' in Betaflight.';
+  setText('layout-state', active ? 'On module · ' + active + ' lines / Preview · ' + count +
+    ' lines. Save to apply the line count and templates together.' : '');
+  setText('lines-hint', current?.osd_layout_version === 1 ? '' : 'Position Custom Messages 1–' + count + ' in Betaflight.');
 }
 
 function policy() {
@@ -153,17 +153,42 @@ $('theme').setAttribute('aria-pressed', String(matchMedia('(prefers-color-scheme
 function wiringPreview() {
   const [name, tx, rx] = boards[current.board];
   const reversed = $('uart-direction').value === '2';
-  $('pin-board').textContent = name;
-  $('pin-tx').textContent = 'TX · GPIO' + (reversed ? rx : tx);
-  $('pin-rx').textContent = 'RX · GPIO' + (reversed ? tx : rx);
+  setText('pin-board', name);
+  setText('pin-tx', 'TX · GPIO' + (reversed ? rx : tx));
+  setText('pin-rx', 'RX · GPIO' + (reversed ? tx : rx));
 }
 
-function metric(id, number, unit) {
-  $(id).classList.toggle('unknown', number == null);
+function setText(id, text) {
+  const node = $(id);
+  if (node.textContent !== text) node.textContent = text;
+}
+function updateRows(id, rows) {
+  const list = $(id);
+  let i = 0;
+  for (const row of rows) {
+    for (const value of row) {
+      const node = list.children[i] ?? document.createElement(i % 2 ? 'dd' : 'dt');
+      if (node.textContent !== String(value)) node.textContent = value;
+      if (!node.parentNode) list.append(node);
+      i++;
+    }
+  }
+  while (list.children.length > i) list.lastElementChild.remove();
+}
+function metric(id, number, unit, minutes) {
+  const node = $(id);
+  const suffix = minutes == null ? '' : ' ' + minutes + ' min';
+  if (node.textContent === (number == null ? 'Unknown' : number + ' ' + unit + suffix)) return;
+  node.classList.toggle('unknown', number == null);
+  if (number == null) { node.textContent = 'Unknown'; return; }
   const label = document.createElement('span');
   label.textContent = ' ' + unit;
-  if (number == null) $(id).textContent = 'Unknown';
-  else $(id).replaceChildren(String(number), label);
+  node.replaceChildren(String(number), label);
+  if (minutes != null) {
+    const min = document.createElement('span');
+    min.textContent = ' min';
+    node.append(' ' + minutes, min);
+  }
 }
 
 function overview(value) {
@@ -171,53 +196,44 @@ function overview(value) {
   const settings = value.settings_raw !== undefined ? decodeSettings(value.settings_raw) : null;
   const mode = value.control_raw === undefined ? 0 : decodeControl(value.control_raw).record_mode;
   const user = settings ? 'USER' + (settings.user_mode_id - 39) : 'Unknown';
-  $('trigger').textContent = [user, 'ARM', user, 'ARM + ' + user, 'Monitor only'][mode];
-  $('trigger-info').textContent = ['Recording switch', 'Automatic', 'Button', 'Combi', 'Radio control off'][mode];
-  $('line-count').textContent = settings ? settings.osd_lines + ' lines' : 'Unknown';
-  $('board').textContent = boards[value.board][0];
-  $('port-name').textContent = wifi ? 'UART paused' : viaTTL() ? 'USB–TTL · 115200 baud' :
-    ($('direct').checked || !$('uart').value ? 'Passthrough' : 'UART ' + $('uart').value) + ' · 115200 baud';
-  $('camera-name').textContent = wifi ? 'Wi-Fi setup' : cameraNames[value.camera] || 'Camera';
-  $('camera-protocol').textContent = wifi ? 'Camera and FC paused' : value.camera === 3 ? 'Open GoPro · Bluetooth LE' : 'Bluetooth LE';
+  setText('trigger', [user, 'ARM', user, 'ARM + ' + user, 'Monitor only'][mode]);
+  setText('trigger-info', ['Recording switch', 'Automatic', 'Button', 'Combi', 'Radio control off'][mode]);
+  setText('line-count', settings ? settings.osd_lines + ' lines' : 'Unknown');
+  setText('board', boards[value.board][0]);
+  setText('port-name', wifi ? 'UART paused' : viaTTL() ? 'USB–TTL · 115200 baud' :
+    ($('direct').checked || !$('uart').value ? 'Passthrough' : 'UART ' + $('uart').value) + ' · 115200 baud');
+  setText('camera-name', wifi ? 'Wi-Fi setup' : cameraNames[value.camera] || 'Camera');
   const link = action2Link(value);
-  if (link?.role) $('camera-protocol').textContent = ['Bluetooth LE', link.role, link.signal].filter(Boolean).join(' · ');
+  setText('camera-protocol', wifi ? 'Camera and FC paused' : value.camera === 3 ? 'Open GoPro · Bluetooth LE' :
+    ['Bluetooth LE', link?.role, link?.signal].filter(Boolean).join(' · '));
   $('link-details').hidden = !link;
-  $('link-snapshot').replaceChildren();
-  for (const [name, text] of link?.rows ?? []) {
-    const dt = document.createElement('dt'), dd = document.createElement('dd');
-    dt.textContent = name; dd.textContent = text;
-    $('link-snapshot').append(dt, dd);
-  }
+  updateRows('link-snapshot', link?.rows ?? []);
   $('live').classList.toggle('maintenance', wifi);
   $('telemetry').hidden = $('readings').hidden = $('pair').hidden = wifi;
   const normal = value.phase === 7 && value.recording_valid && !value.command_pending && !value.saving &&
     !value.record_result && !value.stop_delay_remaining && !t?.starting;
   const ready = normal && !value.recording && !t?.warnings && !t?.storage_block;
-  $('phase').className = wifi || ready ? 'ready' : (value.recording || t?.storage_block ? 'attention' : '');
-  if (wifi) $('phase').textContent = 'Module connected';
-  else if (normal) $('phase').textContent = value.recording ? 'Recording' : t?.storage_block ? 'Storage blocked' : 'Connected';
+  const phaseClass = wifi || ready ? 'ready' : (value.recording || t?.storage_block ? 'attention' : '');
+  if ($('phase').className !== phaseClass) $('phase').className = phaseClass;
+  const phase = value.profile_save_error && value.phase === 11 ? 'Profile not saved' :
+    value.camera === NANO && value.phase === 4 ? 'Connecting to Osmo Nano' : phases[value.phase] ?? 'Unknown state';
+  setText('phase', wifi ? 'Module connected' : !normal ? phase :
+    value.recording ? 'Recording' : t?.storage_block ? 'Storage blocked' : 'Connected');
   $('device-status').hidden = wifi || !!normal;
   $('camera-warnings').hidden = wifi;
   metric('battery', value.battery_valid ? value.battery : null, '%');
   const mb = t?.remain_capacity, seconds = t?.remain_time;
   if (mb >= 1000) metric('free-space', (mb / 1000).toFixed(1), 'GB');
   else metric('free-space', mb, 'MB');
-  if (seconds >= 3600) {
-    metric('time-left', Math.floor(seconds / 3600), 'h');
-    const unit = document.createElement('span');
-    unit.textContent = ' min';
-    $('time-left').append(' ' + Math.floor(seconds / 60) % 60, unit);
-  } else if (seconds >= 60) metric('time-left', Math.floor(seconds / 60), 'min');
+  if (seconds >= 3600) metric('time-left', Math.floor(seconds / 3600), 'h', Math.floor(seconds / 60) % 60);
+  else if (seconds >= 60) metric('time-left', Math.floor(seconds / 60), 'min');
   else metric('time-left', seconds, 's');
   wiringPreview();
 }
 
 const directions = ['Auto', 'Standard', 'Reversed'];
-function renderRecordingTest() {
-  const button = $('test-recording');
-  $('test-panel').hidden = !current;
-  if (!current) { button.disabled = true; return; }
-  const c = current, recording = c.recording === 1;
+function recordingTestState(c) {
+  const recording = c.recording === 1;
   const starting = c.record_result === 1 || c.telemetry?.starting;
   const stopping = c.record_result === 2;
   const waiting = starting || stopping || c.command_pending;
@@ -239,20 +255,27 @@ function renderRecordingTest() {
     !recording && c.storage_error ? 'Check module storage before starting a clip.' :
     c.rec_test !== 1 || (!recording && (c.camera_busy || c.telemetry?.storage_block)) ?
       $('camera-warnings').textContent || 'Check the camera mode and storage.' : '';
+  return { recording, starting, stopping, known, wifi, state, block };
+}
+function renderRecordingTest() {
+  const button = $('test-recording'), c = current;
+  $('test-panel').hidden = !c;
+  if (!c) { button.disabled = true; return; }
+  const { recording, starting, stopping, known, wifi, state, block } = recordingTestState(c);
   $('test-update').hidden = !!wifi || c.rec_test !== undefined;
-  $('test-status').textContent = cameraNames[c.camera] + ' · ' + state;
+  setText('test-status', cameraNames[c.camera] + ' · ' + state);
   $('test-status').classList.toggle('active', !!(known && recording && !wifi && !c.saving));
-  $('test-hint').textContent = block || ([3, 4, 6].includes(c.record_result) ? $('device-status').textContent :
+  setText('test-hint', block || ([3, 4, 6].includes(c.record_result) ? $('device-status').textContent :
     recording ? 'Stop recording before you disconnect. Wait for the clip to finish saving.' :
-    'Record a test clip on the camera. The radio trigger is paused during setup.');
-  button.textContent = starting ? 'Starting…' : stopping ? 'Stopping…' : recording ? 'Stop recording' : 'Start recording';
+    'Record a test clip on the camera. The radio trigger is paused during setup.'));
+  setText('test-recording', starting ? 'Starting…' : stopping ? 'Stopping…' : recording ? 'Stop recording' : 'Start recording');
   button.classList.toggle('stop', recording);
   button.disabled = !!busy || !client || !!block;
 }
 
 function renderControls() {
   const unavailable = busy || !client;
-  const readOnly = !current || (busy && busy !== 'poll') || !!current?.storage_error || !!current?.reset_pending;
+  const readOnly = !current || busy || !!current?.storage_error || !!current?.reset_pending;
   $('connect').disabled = !supported || busy || !!client;
   $('disconnect').disabled = busy || !transport;
   $('expert').disabled = wifiPage || busy || !!transport;
@@ -284,13 +307,13 @@ function renderControls() {
   if (wake) {
     const peer = current.wake_peer;
     const known = hasWakePeer(current);
-    $('dji-wake-state').textContent = known ?
+    setText('dji-wake-state', known ?
       'Auto wake ' + (current.dji_wake ? 'on' : 'off') + ' · ' + peer.slice(0, 12).match(/../g).join(':') + '/' + peer.at(-1) +
-      (current.link_paused ? ' · Link paused' : '') : 'Pair and save a camera to enable auto wake.';
-    $('set-dji-wake').textContent = current.dji_wake ? 'Disable auto wake' : 'Enable auto wake';
+      (current.link_paused ? ' · Link paused' : '') : 'Pair and save a camera to enable auto wake.');
+    setText('set-dji-wake', current.dji_wake ? 'Disable auto wake' : 'Enable auto wake');
     $('set-dji-wake').disabled = readOnly || locked || !known || (!current.dji_wake && !!current.link_paused);
   }
-  $('camera-info').textContent = cameraNotes[selected] || '';
+  setText('camera-info', cameraNotes[selected] || '');
   $('wiring-link').hidden = !current;
   if (current) wiringPreview();
   $('save-layout').disabled = locked;
@@ -301,9 +324,9 @@ function renderControls() {
   const gate = !current ? 'Connect to edit settings and manage your device.' :
     options.changed && editing ? 'Save your camera choice or reselect the current camera to continue.' : '';
   $('gate').hidden = !$('connection').hidden || !gate;
-  $('gate').firstElementChild.textContent = gate;
-  $('settings-hint').textContent = current && current.settings_raw === undefined ?
-    'Update the firmware to edit recording settings.' : '';
+  if ($('gate').firstElementChild.textContent !== gate) $('gate').firstElementChild.textContent = gate;
+  setText('settings-hint', current && current.settings_raw === undefined ?
+    'Update the firmware to edit recording settings.' : '');
   $('layout-hint').hidden = !current || current.osd_layout_version === 1;
   // Older firmware exposes the count only as a recording setting.
   const legacy = current && current.osd_layout_version !== 1;
@@ -316,10 +339,10 @@ function renderControls() {
   $('osd-link').href = legacy ? '#recording' : '#layout';
   $('record-controls').disabled = readOnly || !extended;
   $('record-mode').disabled = !extended;
-  $('mode-hint').textContent = modes[Number($('record-mode').value)];
+  setText('mode-hint', modes[Number($('record-mode').value)]);
   $('automatic').hidden = !options.automatic;
   $('retry-hint').hidden = !$('auto-record').checked;
-  $('user-label').textContent = [2, 3].includes(Number($('record-mode').value)) ? 'Recording button' : 'Recording switch';
+  setText('user-label', [2, 3].includes(Number($('record-mode').value)) ? 'Recording button' : 'Recording switch');
   showField('stop-delay', options.delay);
   showField('low-remaining', extended);
   showField('heads-up', extended);
@@ -327,7 +350,7 @@ function renderControls() {
   showField('hilight-user', options.tag);
   // Even in ARM mode, a stored USER assignment must differ from HiLight.
   const conflict = Number($('hilight-user').value) + 39 === Number($('user').value);
-  $('switch-conflict').textContent = options.tag && conflict ? 'Use different USER modes for HiLight and the recording switch.' : '';
+  setText('switch-conflict', options.tag && conflict ? 'Use different USER modes for HiLight and the recording switch.' : '');
   showField('user', options.user || (options.tag && conflict));
   $('action2-option').hidden = !options.action2;
   $('action2-auto-video').disabled = !options.action2 || current.action2_controls !== 1;
@@ -346,9 +369,9 @@ function renderControls() {
   $('reset-device').disabled = locked || !current || !$('reset-confirm').checked;
   const block = pairingBlock(current, selected);
   const picker = current?.telemetry?.picker_version === 1;
-  $('pair-label').textContent = picker ? 'Find cameras' : 'Pair camera';
+  setText('pair-label', picker ? 'Find cameras' : 'Pair camera');
   $('pair').disabled = unavailable || !!block;
-  $('pair-hint').textContent = block || (picker ?
+  let pairHint = block || (picker ?
     'Put the new camera in pairing mode, then choose it from the nearby list. Searching keeps your saved pairing.' :
     (current.profile_save_error ? profileWarning : current.phase === 7 ?
     'Camera connected. Skip pairing unless you want to replace it.' :
@@ -357,16 +380,17 @@ function renderControls() {
   $('pair-hint').hidden = !block && $('camera-panel').hidden && !current?.profile_save_error && (picker || selected !== 3);
   if (!block && picker && selected === 2 && Number.isInteger(current.diagnostics?.a2?.saved)) {
     const count = current.diagnostics.a2.saved;
-    $('pair-hint').textContent = count + ' / 5 cameras saved. Choose the camera and confirm on its screen if prompted. ' +
+    pairHint = count + ' / 5 cameras saved. Choose the camera and confirm on its screen if prompted. ' +
       (count === 5 ? 'Adding a new camera replaces the least recently used one.' : 'The last camera is tried first.');
   }
+  setText('pair-hint', pairHint);
   $('package').disabled = busy;
   const problem = current && pkg ? updateProblem(pkg, current) : '';
-  $('package-error').textContent = problem;
+  setText('package-error', problem);
   $('flash').disabled = locked || !current || !pkg || !!current.reset_pending || !!problem;
   $('cancel').disabled = !flashing || cancelRequested;
   $('update-link').hidden = !$('tools').hidden || !updating;
-  $('connection-badge').textContent = busy && busy !== 'poll' ? 'Busy' : client ? (current.wifi_active ? 'Wi-Fi' : viaTTL() ? 'USB–TTL' : 'USB') + ' connected' : 'Offline';
+  setText('connection-badge', busy ? 'Busy' : client ? (current.wifi_active ? 'Wi-Fi' : viaTTL() ? 'USB–TTL' : 'USB') + ' connected' : 'Offline');
   $('connection-badge').classList.toggle('connected', !!client);
   firmwarePanel?.(current, locked || !!current?.reset_pending, updating);
 }
@@ -383,37 +407,32 @@ function populateFields(fields, data) {
 }
 function showInfo(value, populate) {
   current = value;
-  $('version').textContent = value.version;
+  setText('version', value.version);
   const nano = value.camera === NANO, action2 = value.camera === ACTION2;
   const telemetry = value.telemetry;
   const d = value.diagnostics;
   if (populate === 'all' || populate === 'uart' || $('uart-options').hidden)
     $('uart-direction').value = String(d?.saved_uart_direction ?? 0);
-  $('uart-state').textContent = d ? (value.wifi_active ? 'UART inactive in Wi-Fi setup' :
-    'Active setting · ' + directions[d.uart_direction]) + ' · Next startup · ' + directions[d.saved_uart_direction] : '';
+  setText('uart-state', d ? (value.wifi_active ? 'UART inactive in Wi-Fi setup' :
+    'Active setting · ' + directions[d.uart_direction]) + ' · Next startup · ' + directions[d.saved_uart_direction] : '');
   $('wake-result').hidden = !d?.wake_result;
-  $('wake-result').textContent = d?.wake_result ?
-    'This startup · ' + d.wake_result + ' · Broadcasts sent · ' + d.wake_broadcasts : '';
+  setText('wake-result', d?.wake_result ?
+    'This startup · ' + d.wake_result + ' · Broadcasts sent · ' + d.wake_broadcasts : '');
   $('flight-observation').hidden = !d?.wait;
-  $('flight-observation').textContent = !d?.wait ? '' : Number.isInteger(d.sample_age_s) ?
-    'Before setup · ' + d.sample_age_s + ' s ago · ' + d.wait + '. See Tools for control history.' : d.wait;
+  setText('flight-observation', !d?.wait ? '' : Number.isInteger(d.sample_age_s) ?
+    'Before setup · ' + d.sample_age_s + ' s ago · ' + d.wait + '. See Tools for control history.' : d.wait);
   $('control-history').hidden = false;
-  $('control-snapshot').replaceChildren();
-  for (const [name, text] of controlHistory(value)) {
-    const term = document.createElement('dt'), detail = document.createElement('dd');
-    term.textContent = name; detail.textContent = text;
-    $('control-snapshot').append(term, detail);
-  }
-  $('phase').textContent = value.profile_save_error && value.phase === 11 ? 'Profile not saved' :
-    nano && value.phase === 4 ? 'Connecting to Osmo Nano' : phases[value.phase] ?? 'Unknown state';
+  updateRows('control-snapshot', controlHistory(value));
   overview(value);
-  $('device-status').textContent = value.command_pending ? 'Waiting for the camera command to finish' : value.saving ? 'Camera busy or saving' : !value.recording_valid ? 'Recording status unconfirmed' : value.recording ? 'Recording' : 'Camera idle';
+  let status = value.command_pending ? 'Waiting for the camera command to finish' : value.saving ? 'Camera busy or saving' : !value.recording_valid ? 'Recording status unconfirmed' : value.recording ? 'Recording' : 'Camera idle';
   const recordResults = ['', 'Starting recording. Waiting for camera confirmation.', 'Waiting for the camera to confirm that recording has stopped.', 'Recording failed to start. Check the camera.', 'Recording has not stopped. Keep the camera powered on.', 'Recording status unknown. Check the camera.', 'Recording stopped unexpectedly. Check the camera.'];
-  if (recordResults[value.record_result]) $('device-status').textContent = recordResults[value.record_result];
-  else if (value.stop_delay_remaining) $('device-status').textContent = `QuadREC will request a stop in ${value.stop_delay_remaining} s. Wait for camera confirmation.`;
-  else if (telemetry?.starting) $('device-status').textContent = recordResults[1];
+  if (recordResults[value.record_result]) status = recordResults[value.record_result];
+  else if (value.stop_delay_remaining) status = `QuadREC will request a stop in ${value.stop_delay_remaining} s. Wait for camera confirmation.`;
+  else if (telemetry?.starting) status = recordResults[1];
+  setText('device-status', status);
   const pairing = [3, 5].includes(value.phase) && value.camera !== 3;
-  $('pair-code').hidden = !pairing; $('pair-code').textContent = pairing ? `Pairing code ${String(value.pairing_code ?? 0).padStart(4, '0')} · Confirm on the camera screen.` : '';
+  $('pair-code').hidden = !pairing;
+  setText('pair-code', pairing ? `Pairing code ${String(value.pairing_code ?? 0).padStart(4, '0')} · Confirm on the camera screen.` : '');
   const messages = [];
   const liveClip = value.recording && value.recording_valid && value.phase === 7 && !value.saving && value.rec_test === 1;
   if (value.camera_busy) messages.push(liveClip ? 'The camera is recording. Disconnecting will leave it running.' :
@@ -427,22 +446,26 @@ function showInfo(value, populate) {
   if (value.settings_raw === undefined) messages.push('Update the firmware to access basic settings.');
   if (value.control_raw === undefined) messages.push('Update the firmware to configure ARM, button modes and the stop delay.');
   else if (value.saved_control_raw !== value.control_raw) messages.push('Restart to apply the saved recording settings.');
-  $('pending').textContent = messages.join(' ');
-  if (liveClip) {
-    const link = document.createElement('a');
-    link.href = '#recording';
-    link.textContent = 'Go to recording controls';
-    $('pending').append(' ', link);
+  const pending = $('pending'), message = messages.join(' ');
+  const linkLabel = 'Go to recording controls';
+  if (pending.textContent !== message + (liveClip ? ' ' + linkLabel : '')) {
+    pending.textContent = message;
+    if (liveClip) {
+      const link = document.createElement('a');
+      link.href = '#recording';
+      link.textContent = linkLabel;
+      pending.append(' ', link);
+    }
   }
   $('pending').classList.toggle('camera-only', !!value.camera_busy && messages.length === 1 && value.rec_test !== undefined);
-  $('preflight-status').textContent = value.wifi_active ?
+  setText('preflight-status', value.wifi_active ?
     'Exit Wi-Fi when finished. Check recording and the OSD on the hardware.' :
     telemetry?.storage_block ? 'New recordings are blocked. Check camera storage before the next clip.' :
     viaTTL() ? 'Disconnect the adapter before reconnecting the FC. Verify recording and the OSD before flight.' :
-    'After the FC power cycle, verify that the OSD updates and the camera starts and stops recording.';
+    'After the FC power cycle, verify that the OSD updates and the camera starts and stops recording.');
   const duration = seconds => seconds == null ? 'unknown' : `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
   const storage = nano ? 'Internal free space' : action2 ? 'Free space' : 'SD free space';
-  $('camera-telemetry').textContent = telemetry ?
+  let cameraTelemetry = telemetry ?
     `Recording ${telemetry.record_time_estimated ? 'about ' : ''}${duration(telemetry.record_time)} · Time left ${duration(telemetry.remain_time)} · ${storage} ${telemetry.remain_capacity == null ? 'unknown' : telemetry.remain_capacity + ' MB'} · ${telemetry.parameters || 'Unknown format'}` :
     'This firmware provides no detailed telemetry. Unsupported or stale readings appear as unknown.';
   if (telemetry) {
@@ -453,14 +476,15 @@ function showInfo(value, populate) {
       telemetry.battery_ma != null && `Battery current (experimental) ${telemetry.battery_ma} mA`,
       telemetry.preset != null && 'Preset ' + telemetry.preset,
       telemetry.hilights != null && 'HiLight ' + telemetry.hilights].filter(Boolean);
-    if (details.length) $('camera-telemetry').textContent += ' · ' + details.join(' · ');
+    if (details.length) cameraTelemetry += ' · ' + details.join(' · ');
   }
+  setText('camera-telemetry', cameraTelemetry);
   const warnings = [[1, 'No SD card'], [2, 'SD card full'], [4, 'SD card format error'], [8, 'SD card writes too slow'],
     [8192, 'Check camera storage (zero free space)'], [16384, 'SD card busy'], [32768, 'SD card changed'],
     [16, 'Switch to video mode'], [32, 'Camera too hot'], [64, 'Camera too cold'], [128, 'Low recording time remaining'],
     [256, 'Low camera battery'], [512, 'Wake the camera'], [1024, 'Pre-recording only. Recording has not started'],
     [2048, 'Internal storage full'], [4096, 'Storage full']];
-  $('camera-warnings').textContent = warnings.filter(([bit]) => telemetry?.warnings & bit).map(([, text]) => text).join(' · ');
+  setText('camera-warnings', warnings.filter(([bit]) => telemetry?.warnings & bit).map(([, text]) => text).join(' · '));
   // A restart after saving one section must not discard drafts in the others.
   const all = populate === 'all', layout = all || populate === 'layout', settings = all || populate === 'settings';
   const saved = (settings || layout) && value.settings_raw !== undefined ? savedSettings(value) : null;
@@ -491,26 +515,44 @@ async function closeConnection(sendExit = true) {
   $('device-status').textContent = viaTTL() ? 'USB–TTL disconnected.' : wifiPage ? 'Disconnected. The module may still be in Wi-Fi mode. Reconnect and select Exit Wi-Fi or power cycle the module.' : 'Disconnected. Power cycle the flight controller to restore normal control.';
   if (transport) { const closing = transport; transport = null; await closing.close(); }
 }
-async function run(action, disconnectOnError = true, background = false) {
+async function run(action, disconnectOnError = true) {
   if (busy) return;
-  busy = background ? 'poll' : true;
+  busy = true;
   clearTimeout(poll);
   renderControls();
-  try { await action(); }
-  catch (error) {
+  try {
+    // Reserve the next turn immediately. Never interleave a command with a
+    // multi-packet status read, or run it after a failed read disconnected us.
+    if (reading) {
+      await reading;
+      if (!client) return;
+    }
+    await action();
+  } catch (error) {
     result(error.message || String(error), 'error');
     // A local ZIP error leaves the device session intact. For transport
     // failures closeConnection skips EXIT when the outcome is uncertain.
     if (disconnectOnError) await closeConnection();
   } finally {
     busy = false; flashing = updating = false; renderControls();
-    const confirming = current && ([1, 2].includes(current.record_result) || current.saving || current.telemetry?.starting);
-    const interval = current?.diagnostics?.a2?.v === 1 ? 2000 : 8000;
-    if (client) poll = setTimeout(pollStatus, current?.rec_test !== undefined && confirming ? 750 : interval);
+    schedulePoll();
   }
 }
-function pollStatus() {
+function runWhenIdle(action) {
+  return run(() => {
+    if (current.camera_busy)
+      return result('Device status changed. Wait for standby and try again.', 'error');
+    return action();
+  });
+}
+function schedulePoll() {
   if (!client || busy) return;
+  const confirming = [1, 2].includes(current.record_result) || current.saving || current.telemetry?.starting;
+  const interval = current.diagnostics?.a2?.v === 1 ? 2000 : 8000;
+  poll = setTimeout(pollStatus, current.rec_test !== undefined && confirming ? 750 : interval);
+}
+function pollStatus() {
+  if (!client || busy || reading) return;
   if (wifiPage && current?.wifi_active && Date.now() - lastActivity >= 600000) {
     return run(async () => {
       await client.request(CMD.RUN);
@@ -518,8 +560,17 @@ function pollStatus() {
       result('Wi-Fi exit requested after 10 minutes without input. Power-cycle the FC if you used USB passthrough.');
     });
   }
-  // Read in the background without disabling text fields or closing the mobile keyboard.
-  return run(async () => showInfo(await client.info()), true, true);
+  reading = client.info().then(value => {
+    if (JSON.stringify(value) !== JSON.stringify(current)) showInfo(value);
+  }).catch(async error => {
+    result(error.message || String(error), 'error');
+    await closeConnection();
+    renderControls();
+  }).finally(() => {
+    reading = null;
+    schedulePoll();
+  });
+  return reading;
 }
 if (wifiPage) {
   for (const event of ['pointerdown', 'keydown', 'input', 'scroll'])
@@ -643,6 +694,9 @@ $('test-recording').addEventListener('click', () => {
   const start = !current.recording;
   $('result').hidden = true;
   return run(async () => {
+    const { recording, block } = recordingTestState(current);
+    if (block || recording === start)
+      return result(block || 'Recording status changed. Check the camera before trying again.', 'error');
     try {
       await client.request(CMD.TEST_RECORDING, Uint8Array.of(Number(start)));
       log(start ? 'Recording start requested.' : 'Recording stop requested.');
@@ -653,7 +707,7 @@ $('test-recording').addEventListener('click', () => {
     showInfo(await client.info());
   });
 });
-$('save-camera').addEventListener('click', () => run(async () => {
+$('save-camera').addEventListener('click', () => runWhenIdle(async () => {
   const camera = Number($('camera').value); await client.request(CMD.CAMERA, Uint8Array.of(camera));
   showInfo(await client.reboot({ camera }), 'camera'); result('Camera selection saved and verified after restart.', 'success');
 }));
@@ -661,12 +715,12 @@ $('uart-direction').addEventListener('change', renderControls);
 $('save-uart').addEventListener('click', () => {
   const direction = Number($('uart-direction').value);
   if (direction && !confirm('Use ' + directions[direction] + ' UART direction at next startup? Check the wiring first. An incorrect choice can stop USB passthrough. Use module Wi-Fi to restore Auto.')) return;
-  run(async () => {
+  runWhenIdle(async () => {
     showInfo(await client.setUartDirection(current, direction), 'uart');
     result('UART direction saved and verified. Power-cycle the module to apply it, then check the Betaflight connection.', 'success');
   });
 });
-$('set-dji-wake').addEventListener('click', () => run(async () => {
+$('set-dji-wake').addEventListener('click', () => runWhenIdle(async () => {
   const enabled = !current.dji_wake;
   showInfo(await client.setDjiWake(current, enabled));
   result('Auto wake ' + (enabled ? 'enabled' : 'disabled') + ' for this camera from the next normal startup.', 'success');
@@ -692,7 +746,7 @@ function renderDraft() {
   const changed = available && Object.entries(recordingDraft()).some(([key, value]) => saved[key] !== value);
   const restart = available && (current.settings_raw !== (current.saved_settings_raw ?? current.settings_raw) ||
     current.control_raw !== (current.saved_control_raw ?? current.control_raw));
-  $('draft-status').textContent = changed ? 'Unsaved changes' : restart ? 'Restart to apply saved settings' : '';
+  setText('draft-status', changed ? 'Unsaved changes' : restart ? 'Restart to apply saved settings' : '');
   $('undo-settings').hidden = !changed;
   $('save-settings').disabled = !!busy || !!current?.camera_busy || (!changed && !restart);
 }
@@ -713,7 +767,7 @@ $('save-settings').addEventListener('click', () => {
   if (tag + 39 === changes.user_mode_id) {
     return result('Use different USER modes for HiLight and the recording switch. USER' + tag + ' is reserved for GoPro HiLight.', 'error');
   }
-  return run(async () => {
+  return runWhenIdle(async () => {
     showInfo(await client.setSettings(changes), 'settings');
     result('Settings saved and verified after restart.', 'success');
   });
@@ -778,6 +832,8 @@ $('pair').addEventListener('click', async () => {
   if (hadPicker && document.activeElement === document.body) $('pair').focus({preventScroll: true});
 });
 async function pairCamera() {
+  const block = pairingBlock(current, Number($('camera').value));
+  if (block) return result(block, 'error');
   if (current.telemetry?.picker_version === 1) return pickCamera();
   if (current.camera === 3 && !window.confirm('Start a new GoPro search? This clears the saved GoPro pairing and Bluetooth bond.')) return;
   await client.request(CMD.PAIR); result('Pairing for up to 120 seconds. Watch for a prompt on the camera.');
@@ -796,7 +852,7 @@ async function pairCamera() {
 $('save-layout').addEventListener('click', () => {
   renderLayout();
   for (const input of layoutInputs) if (!input.reportValidity()) return;
-  return run(async () => {
+  return runWhenIdle(async () => {
     const count = current.settings_raw === undefined ? undefined : Number($('osd').value);
     showInfo(await client.setLayout(layoutInputs.map(input => input.value), count), 'layout');
     result('OSD layout saved and verified after restart.' + (count ? ' Active lines · ' + count : ''), 'success');
@@ -808,7 +864,7 @@ $('reset-layout').addEventListener('click', () => {
 });
 $('reset-confirm').addEventListener('change', renderControls);
 $('reset-scope').addEventListener('change', () => { $('reset-confirm').checked = false; renderControls(); });
-$('reset-device').addEventListener('click', () => run(async () => {
+$('reset-device').addEventListener('click', () => runWhenIdle(async () => {
   if (!$('reset-confirm').checked) throw new Error('Confirm the reset scope first.');
   const scope = Number($('reset-scope').value);
   $('reset-confirm').checked = false;
@@ -826,7 +882,7 @@ $('wifi-info').addEventListener('click', () => run(async () => {
   const {ssid, password, url} = JSON.parse(new TextDecoder().decode(await client.request(CMD.WIFI_INFO)));
   $('wifi-credentials').textContent = `Hotspot  ${ssid}\nPassword ${password}\nURL      ${url}\nSave these details before entering Wi-Fi mode.`;
 }));
-$('wifi-enter').addEventListener('click', () => run(async () => {
+$('wifi-enter').addEventListener('click', () => runWhenIdle(async () => {
   const credentials = $('wifi-credentials').textContent;
   if (!credentials) throw new Error('Read and save the Wi-Fi details first.');
   try { await client.request(CMD.WIFI_ENTER, undefined, 1000, 1); }
@@ -861,10 +917,10 @@ export function attachFirmwarePanel(render) {
         updateProblem(download, current)) return;
     $('firmware-section').open = true;
     if ($('tools').hidden) location.hash = 'firmware-section';
-    return run(() => flashFirmware(download, device));
+    return runWhenIdle(() => flashFirmware(download, device));
   };
 }
-$('flash').addEventListener('click', () => run(() => flashFirmware(pkg)));
+$('flash').addEventListener('click', () => runWhenIdle(() => flashFirmware(pkg)));
 async function flashFirmware(selectedPackage, expectedDevice) {
   flashing = updating = true; cancelRequested = false; $('progress').value = 0; renderControls();
   const started = performance.now(); result('Starting update. Keep power connected, this tab in the foreground and your computer awake.');
