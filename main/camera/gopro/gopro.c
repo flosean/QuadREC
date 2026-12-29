@@ -13,7 +13,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
 #include "freertos/task.h"
-#include "../camera_profile.h"
+#include "camera_profile.h"
 #include "nvs_flash.h"
 
 static const char *TAG = "GOPRO";

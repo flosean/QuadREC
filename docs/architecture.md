@@ -1,6 +1,12 @@
 # Architecture
 
-## Design principles
+## Product boundaries
+
+The root project builds QuadREC Flight. Its four ESP32-C3/C6 board profiles keep the original product IDs, management protocol and flash layouts. The separate ESP32-S3 Remote project lives under `apps/remote`.
+
+[`components/quadrec_camera`](../components/quadrec_camera) contains the common data types, recording results, telemetry, Action 2 session, DUML framing and GoPro packet codec. Application code supplies policy such as warning thresholds and automatic video mode. This component has no dependency on either display, Betaflight, or the management server.
+
+## Flight design
 
 The application uses one shared camera control interface and separate protocol adapters. Each board image contains all adapters. NVS selects Action 2 (default), DJI R SDK, GoPro or Osmo Nano at startup. Only the selected adapter initializes BLE. Switching requires an ESP restart.
 
@@ -46,7 +52,7 @@ C3 builds exclude display dependencies. The C3-Zero wrapper delegates to the `c3
 - GoPro and Nano each have a dedicated worker. Action 2 and R SDK initialize only their own selected session and callbacks.
 - The controller, BOOT, Betaflight and dashboard use `camera_can_request_recording` for basic readiness. Each adapter still enforces its own mode and command guards. The dashboard and OSD share the same alert priority.
 
-### `main/camera/gopro/*`
+### `main/camera/gopro/gopro.c` and [GoPro protocol](../components/quadrec_camera/camera/gopro/gopro_protocol.c)
 
 - Uses ESP-IDF Bluedroid directly; no DJI transport or pairing frames are reused.
 - BLE callbacks copy events into a bounded queue. A single worker owns discovery, subscriptions, ordered request/response transactions, polling and reconnection. Queue overflow invalidates the session.
@@ -65,12 +71,12 @@ C3 builds exclude display dependencies. The C3-Zero wrapper delegates to the `c3
 - A stale R SDK snapshot puts the public camera state into Waiting for status. The worker [retries the subscription](camera-settings.md#wake-results-and-status-recovery) under the same command and picker locks used by pairing. It checks the saved address and type before touching the radio. Subscription writes never count as fresh reports.
 - Does not process Action 2 legacy frames.
 
-### `main/camera/dji/dji_action2.*`
+### `components/quadrec_camera/camera/dji/dji_action2.*`
 
 - Owns legacy pairing, session wake, keepalive, recording control, and acknowledgement frames.
 - Saves and restores the NVS profile.
 - Handles notifications and recording command confirmation.
-- Uses `02/70` to confirm recording. The [Action 2 status decoder](../main/camera/dji/dji_action2_status.c) checks reply sequence and freshness for mode, video format and storage. Battery readings come from `0D/02`.
+- Uses `02/70` to confirm recording. The [Action 2 status decoder](../components/quadrec_camera/camera/dji/dji_action2_status.c) checks reply sequence and freshness for mode, video format and storage. Battery readings come from `0D/02`.
 
 ### `main/camera/dji/dji_nano.*`
 

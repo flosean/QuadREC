@@ -38,7 +38,7 @@ Management and controller tests verified that a different camera or mismatched s
 
 - [x] Each field has its own validity and capability checks. Unsupported, damaged or stale data stays unavailable.
 
-[`camera_telemetry.c`](../main/camera/camera_telemetry.c) marked the Action 2 elapsed time with `~`. It started the estimate only after a confirmed transition from standby to recording. It cleared the estimate on disconnect or after more than five seconds of unknown state. Connecting during an existing clip never produced an inferred start time.
+[`camera_telemetry.c`, now `camera_metrics.c`](../components/quadrec_camera/camera/camera_metrics.c) marked the Action 2 elapsed time with `~`. It started the estimate only after a confirmed transition from standby to recording. It cleared the estimate on disconnect or after more than five seconds of unknown state. Connecting during an existing clip never produced an inferred start time.
 
 The GoPro parser decoded elapsed time, remaining time, free space, resolution and frame rate. A failed optional query fell back to basic status. The DJI R SDK path used the production status callback. Tests checked units, modes, malformed replies, missing fields and stale values. A separate, size-limited telemetry packet kept `INFO` within its payload limit.
 
