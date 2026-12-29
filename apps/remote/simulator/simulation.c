@@ -1,0 +1,284 @@
+#include "simulation.h"
+#include "remote_display.h"
+#include "lvgl.h"
+#include <stdio.h>
+
+static remote_app_t app;
+static remote_scene_t scene;
+static uint32_t now;
+static remote_key_t button;
+static bool key;
+static uint32_t millis(void) { return now; }
+
+static const remote_peer_t sample[] = {
+    {CAMERA_PROTOCOL_DJI_ACTION2, {0x02, 0, 0, 1, 0x7a, 0x21}, 0},
+    {CAMERA_PROTOCOL_GOPRO,       {0x02, 0, 0, 2, 0x4d, 0x13}, 0},
+    {CAMERA_PROTOCOL_DJI_RSDK,    {0x02, 0, 0, 3, 0x03, 0x54}, 1},
+    {CAMERA_PROTOCOL_DJI_ACTION2, {0x02, 0, 0, 4, 0x2f, 0x49}, 0},
+    {CAMERA_PROTOCOL_DJI_NANO,    {0x02, 0, 0, 5, 0x55, 0x82}, 1},
+};
+static struct {
+    bool recording, saving, full;
+    uint32_t changed;
+    uint32_t preset, fps, stabilizer;
+} device[5];
+static remote_job_t job;
+static bool busy, acked, connected, dirty;
+static remote_link_t active;
+static unsigned camera;
+static uint32_t began, reported, drawn;
+
+static bool save_book(const uint8_t data[REMOTE_BOOK_SIZE])
+{
+    /* No system files or previous simulator runs affect a demo. */
+    remote_book_t check;
+    return remote_restore(&check, data, REMOTE_BOOK_SIZE);
+}
+
+static bool post(const remote_job_t *j)
+{
+    if (busy && j->type != JOB_CLOSE && job.type != JOB_SCAN) return false;
+    job = *j;
+    began = now;
+    busy = true;
+    acked = false;
+    return true;
+}
+
+/* Synthetic IDs and combinations exist only in this test transport. */
+static remote_options_t choices(void)
+{
+    if (camera == 1) {
+        remote_options_t menu = {.count = 3, .items = {
+            {.key = OPTION_PRESET, .writable = true, .current = device[camera].preset, .count = 3,
+             .values = {{41, "FPV"}, {82, "Cinema"}, {123, "Slow Motion"}}},
+            {.key = OPTION_FPS, .writable = true, .current = device[camera].fps, .count = 3,
+             .values = {{24, "24 FPS"}, {30, "30 FPS"}, {60, "60 FPS"}}},
+            {.key = OPTION_STABILIZATION, .writable = true, .current = device[camera].stabilizer, .count = 2,
+             .values = {{0, "OFF"}, {1, "ON"}}}
+        }};
+        if (device[camera].preset == 123) {
+            menu.items[1].count = 2;
+            menu.items[1].values[0] = (remote_value_t){60, "60 FPS"};
+            menu.items[1].values[1] = (remote_value_t){120, "120 FPS"};
+        }
+        return menu;
+    }
+    if (camera == 2)
+        return (remote_options_t){.count = 1, .items = {{
+            .key = OPTION_MODE, .writable = true, .current = device[camera].preset, .count = 2,
+            .values = {{1,"Video"}, {2,"Slow Motion"}}
+        }}};
+    return (remote_options_t){0};
+}
+
+static void report(void)
+{
+    camera_controller_state_t c = {
+        .phase = CAMERA_PHASE_READY, .protocol = active.peer.protocol, .link_connected = true,
+        .recording_valid = true, .recording = device[camera].recording,
+        .saving = device[camera].saving, .battery_valid = true,
+    };
+    camera_snapshot_t *v = &c.snapshot;
+    v->valid = v->mode_valid = v->video_mode = v->parameters_valid = true;
+    v->battery = (uint8_t)(86 - camera * 5);
+    v->remain_capacity_valid = v->remain_time_valid = true;
+    v->remain_capacity = device[camera].full ? 0 : 18420;
+    v->remain_time = device[camera].full ? 0 : 2568;
+    v->storage_valid = true;
+    v->storage = device[camera].full ? 1 : 0;
+    c.warnings = camera_storage_warnings(c.protocol, v);
+    if (v->storage == 1) c.warnings |= CAMERA_WARN_STORAGE_FULL;
+    const char *size = camera == 1 && device[camera].preset == 41 ? "5.3K" : "4K";
+    snprintf(v->parameters, sizeof(v->parameters), "%s%u  16:9", size, (unsigned)device[camera].fps);
+    v->record_time = (now - device[camera].changed) / 1000;
+    v->record_time_valid = c.recording;
+    bool first = !app.verified;
+    static uint32_t sequence;
+    remote_camera(&app, active, &c, (remote_stamp_t){now, ++sequence}, now);
+    if (first) {
+        remote_options_t menu = choices();
+        remote_options(&app, active, &menu);
+    }
+    reported = now;
+    dirty = false;
+}
+
+static void process(void)
+{
+    uint32_t elapsed = now - began;
+    if (busy && job.type == JOB_SCAN && elapsed >= 900) {
+        remote_scan_t list = {0};
+        for (unsigned i = 0; i < 5; ++i)
+            if (remote_find(&app.book, sample[i]) == REMOTE_NONE) list.peers[list.count++] = sample[i];
+        busy = false;
+        remote_discovered(&app, job.scan_id, &list, now);
+    } else if (busy && job.type == JOB_CONNECT && elapsed >= 900) {
+        busy = false;
+        active = job.link;
+        for (camera = 0; camera < 5; ++camera) if (remote_same_peer(active.peer, sample[camera])) break;
+        connected = camera < 5;
+        if (!connected) remote_lost(&app, active, now);
+        dirty = true;
+    } else if (busy && job.type == JOB_RECORD) {
+        if (!acked && elapsed >= 100) {
+            acked = true;
+            remote_accepted(&app, job.ticket, true, now);
+        }
+        if (elapsed >= 600) {
+            busy = false;
+            device[camera].recording = job.ticket.start;
+            device[camera].saving = !job.ticket.start;
+            device[camera].changed = now;
+            dirty = true;
+        }
+    } else if (busy && job.type == JOB_SET && elapsed >= 550) {
+        if (job.option == OPTION_PRESET || job.option == OPTION_MODE) {
+            device[camera].preset = job.value;
+            device[camera].fps = job.value == 82 ? 24 : job.value == 123 || job.value == 2 ? 120 : 60;
+        } else if (job.option == OPTION_FPS) device[camera].fps = job.value;
+        else if (job.option == OPTION_STABILIZATION) device[camera].stabilizer = job.value;
+        remote_options_t readback = choices();
+        remote_applied(&app, active, job.id, &readback, now);
+        busy = false;
+        dirty = true;
+    } else if (busy && job.type == JOB_CLOSE && elapsed >= 250) {
+        busy = connected = false;
+        remote_lost(&app, job.link, now);
+    }
+    if (!connected) return;
+    if (device[camera].saving && now - device[camera].changed >= 950) {
+        device[camera].saving = false;
+        dirty = true;
+    }
+    if (dirty || now - reported >= 250) report();
+}
+
+void sim_init(void)
+{
+    lv_tick_set_cb(millis);
+    for (unsigned i = 0; i < 5; ++i) device[i].fps = 60;
+    device[1].preset = 41;
+    device[1].stabilizer = 1;
+    device[2].preset = 1;
+    remote_book_t book = remote_defaults();
+    for (unsigned i = 0; i < 3; ++i) remote_remember(&book, sample[i]);
+    book.entries[1].alias = 1;
+    book.entries[2].alias = 2;
+    remote_remember(&book, sample[0]);
+    remote_app_init(&app, book, save_book, post, now);
+    sim_tick(0);
+}
+
+void sim_tick(uint32_t ms)
+{
+    now = ms;
+    process();
+    if (remote_key_sample(&button, key, now)) remote_record(&app, now);
+    remote_tick(&app, now);
+    if (!now || now - drawn >= 40 || scene.revision != app.revision || scene.asleep != app.screen.asleep) {
+        remote_scene(&scene, &app, now, 78);
+        remote_display_render(&scene);
+        drawn = now;
+    }
+    lv_timer_handler();
+}
+
+void sim_key(bool down) { key = down; }
+void sim_pointer(bool down, int x, int y) { remote_pointer(&app, &scene, down, x, y, now); }
+const remote_scene_t *sim_scene(void) { return &scene; }
+
+void sim_event(int event)
+{
+    if (event == 'S') {
+        if (app.screen.asleep) remote_screen_wake(&app.screen, now);
+        else app.screen.asleep = true;
+    } else if (event == 'D' && connected) {
+        connected = busy = false;
+        remote_lost(&app, active, now);
+    } else if (event == 'C' && connected && !device[camera].saving &&
+               (!device[camera].full || device[camera].recording)) {
+        device[camera].recording = !device[camera].recording;
+        device[camera].saving = !device[camera].recording;
+        device[camera].changed = now;
+        dirty = true;
+    } else if (event == 'F' && connected) {
+        device[camera].full = !device[camera].full;
+        dirty = true;
+    }
+}
+
+static void advance(uint32_t duration)
+{
+    for (uint32_t i = 0; i < duration; i += 5) sim_tick(now + 5);
+}
+
+static void tap(int x, int y)
+{
+    sim_pointer(true, x, y);
+    advance(85);
+    sim_pointer(false, x, y);
+    advance(70);
+}
+
+static void press(void)
+{
+    sim_key(true);
+    advance(85);
+    sim_key(false);
+    advance(65);
+}
+
+#define CHECK(condition) do { if (!(condition)) return __LINE__; } while (0)
+int sim_check(void)
+{
+    sim_init();
+    advance(1400);
+    CHECK(app.verified && app.page == PAGE_HOME);
+    CHECK(sim_capture("standby.bmp"));
+    tap(300, 408);
+    CHECK(app.page == PAGE_SETTINGS);
+    CHECK(sim_capture("settings.bmp"));
+    tap(200, 400);
+    CHECK(app.page == PAGE_HOME);
+    press();
+    CHECK(!remote_confirmed(&app.session, now));
+    advance(1000);
+    CHECK(remote_confirmed(&app.session, now));
+    CHECK(sim_capture("recording.bmp"));
+    press();
+    advance(750);
+    CHECK(app.session.state.saving);
+    advance(1200);
+    CHECK(!app.session.state.recording && !app.session.state.saving);
+    tap(85, 410);
+    CHECK(app.page == PAGE_CAMERAS);
+    CHECK(sim_capture("cameras.bmp"));
+    tap(135, 200);
+    advance(1700);
+    CHECK(app.verified && app.book.last == 1);
+    CHECK(sim_capture("gopro.bmp"));
+    tap(200, 310);
+    CHECK(app.page == PAGE_CHOICES);
+    CHECK(sim_capture("presets.bmp"));
+    tap(230, 205);
+    CHECK(app.applying);
+    advance(650);
+    CHECK(!app.applying && app.options.items[0].current == 82 && device[1].fps == 24);
+    tap(310, 400);
+    CHECK(app.page == PAGE_SETTINGS);
+    CHECK(sim_capture("parameters.bmp"));
+    tap(205, 196);
+    CHECK(app.page == PAGE_CHOICES);
+    tap(215, 312);
+    advance(900);
+    CHECK(app.options.items[1].current == 60);
+    sim_event('D');
+    advance(150);
+    CHECK(app.page == PAGE_OFFLINE);
+    CHECK(sim_capture("offline.bmp"));
+    tap(240, 300);
+    advance(1500);
+    CHECK(app.verified && app.book.last == 1);
+    return 0;
+}
