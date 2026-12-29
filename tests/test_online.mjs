@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
-import { boards, compareVersion, latestRelease, getUpdate } from '../tools/web-installer/release.mjs';
+import { boards, updateBoards, compareVersion, latestRelease, getUpdate } from '../tools/web-installer/release.mjs';
 import { detectBoard, prepareInstall, writeInstall } from '../tools/web-installer/flash.mjs';
 import { Client } from '../tools/web-configurator/protocol.mjs';
 
@@ -62,6 +62,31 @@ test('reject changed device state before the automatic update begins', async () 
 });
 
 const site = process.env.ROTORREC_PAGES;
+test('R5 OTA uses the Mini R4 protocol identity and stays outside USB detection', { skip: !site }, async t => {
+  const r5 = updateBoards.find(b => b.key === 'r5');
+  assert.equal(r5.id, 'rotorrec_c3_mini_r4');
+  assert.ok(!boards.includes(r5));
+  let corrupt = false;
+  t.mock.method(globalThis, 'fetch', async url => {
+    const path = url.pathname.split('/firmware/')[1];
+    assert.ok(path && !path.includes('..'));
+    const data = await readFile(join(site, 'firmware', path));
+    if (corrupt) data[64] ^= 1;
+    return new Response(data);
+  });
+  const release = await latestRelease();
+  if (compareVersion(release.version, '1.5.6') < 0) return;
+  assert.deepEqual(Object.keys(release.boards[r5.id]).sort(), ['elf_sha256','update.zip']);
+  const pkg = await getUpdate(release, r5);
+  assert.equal(pkg.metadata.board, r5.id);
+  assert.equal(pkg.metadata.elf_sha256, release.boards[r5.id].elf_sha256);
+  const other = structuredClone(release);
+  other.boards[r5.id].elf_sha256 = '0'.repeat(64);
+  await assert.rejects(getUpdate(other, r5), /Unexpected firmware version/);
+  corrupt = true;
+  await assert.rejects(getUpdate(release, r5), /verification failed/);
+});
+
 for (const board of boards) {
   test(board.key + ' release files, USB layout, readback and corruption handling', { skip: !site }, async t => {
     let corrupt = false;

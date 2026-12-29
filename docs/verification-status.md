@@ -1,14 +1,16 @@
 # QuadREC verification status
 
-Updated 2026-12-28. [QuadREC 1.5.5](https://github.com/flosean/QuadREC/releases/tag/v1.5.5) includes the Action 2 recording-capacity update. Hardware verification is incomplete.
+Updated 2026-12-29. [QuadREC 1.5.6](https://github.com/flosean/QuadREC/releases/tag/v1.5.6) adds compressed USB updates. Hardware verification is incomplete.
 
 ## 2026-12-29 Flight 1.5.6 USB OTA baseline
+
+All 88 Node tests passed against the staged site. The C3-Zero and C6-LCD USB images matched their respective OTA applications. The Mini R5 OTA package contains the exact bench-tested application. It is excluded from automatic USB chip detection.
 
 One Mini R5 prototype with the R4 firmware identity, Betaflight 2026.12.2 and UART5 passed both update paths. The camera was off and Link Pause was enabled. The initial 115200 upgrade from 1.5.6-rc1 took 188.817 seconds with the Python manager. Reinstalling 1.5.6 with the configurator's JavaScript protocol and serial transport took 22.827 seconds, including compression, switching speeds, erase, writing and restart verification. The FC was already in variable-rate passthrough. Neither measurement includes power cycling the FC.
 
 The JS test used Node with a Windows pyserial adapter for the physical port. The 1,663,760-byte image transferred as 950,925 compressed bytes in 102 blocks and 982 frames, with two retransmissions. The running slot changed from 1 to 0, pending verification cleared, and the ELF fingerprint and saved settings matched. After power cycling, the FC returned MSP status with ARM off and no RX loss or failsafe.
 
-Chrome tested the UI with simulated serial and Wi-Fi devices. The browser's native serial driver on hardware, other FCs, C3-Zero and C6 hardware, camera reconnection and physical power-interruption recovery still need separate checks. Keep the standard USB option available. See the [update protocol](passthrough.md#usb-update-baseline-from-156).
+Chrome tested the UI with simulated serial and Wi-Fi devices. Chrome and Edge also completed the R5 reinstall flow against a simulated UART5 device and verified the full decompressed application digest. The browser's native serial driver on hardware, other FCs, C3-Zero and C6 hardware, camera reconnection and physical power-interruption recovery still need separate checks. Keep the standard USB option available. See the [update protocol](passthrough.md#usb-update-baseline-from-156).
 
 ## 2026-12-28 Release 1.5.5
 

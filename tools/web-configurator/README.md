@@ -16,7 +16,7 @@ For a blank ESP32, version 1.0 or recovery, use the [online installer via ESP32 
 
 Remove the propellers, keep the flight controller (FC) disarmed and wait for the camera to finish saving. In Betaflight Configurator, enable MSP at 115200 on the UART wired to QuadREC. Close Betaflight Configurator and any serial monitor. Check that QuadREC has power. Some FCs leave peripherals unpowered when connected by USB.
 
-Open the [online configurator](https://flosean.github.io/QuadREC/) in Chrome or Edge. For offline use, extract the [desktop ZIP](https://github.com/flosean/QuadREC/releases/download/v1.5.5/QuadREC-1.5.5-configurator.zip) and open its **index.html** in Chrome or Edge. Keep **bf-setup.html** beside it. You can build the ZIP and the two standalone pages with `python tools/build_configurator.py` from this checkout. The output is in `build-configurator/`. Never use this ZIP as a firmware update.
+Open the [online configurator](https://flosean.github.io/QuadREC/) in Chrome or Edge. For offline use, extract the [desktop ZIP](https://github.com/flosean/QuadREC/releases/download/v1.5.6/QuadREC-1.5.6-configurator.zip) and open its **index.html** in Chrome or Edge. Keep **bf-setup.html** beside it. You can build the ZIP and the two standalone pages with `python tools/build_configurator.py` from this checkout. The output is in `build-configurator/`. Never use this ZIP as a firmware update.
 
 For the unbundled source files, start a local server with Python 3 from the repository root.
 
@@ -89,7 +89,7 @@ The Action 2 temperature reading comes from the battery sensor. It cannot tell y
 
 ## Module UART direction
 
-On 1.5.5, leave **Device → Module → Wiring guide** on **Auto** unless both lines stay high and detection fails. Save your Wi-Fi details first. Check the [board pin table](../../docs/betaflight-setup.md#automatic-uart-direction) before choosing **Standard** or **Reversed**. Select **Save direction**, check the next startup setting, exit setup and power-cycle. If passthrough stops working, enter Wi-Fi with BOOT and restore Auto. This selection only affects the two module signal pins.
+On 1.5.6, leave **Device → Module → Wiring guide** on **Auto** unless both lines stay high and detection fails. Save your Wi-Fi details first. Check the [board pin table](../../docs/betaflight-setup.md#automatic-uart-direction) before choosing **Standard** or **Reversed**. Select **Save direction**, check the next startup setting, exit setup and power-cycle. If passthrough stops working, enter Wi-Fi with BOOT and restore Auto. This selection only affects the two module signal pins.
 
 For DJI R SDK, read **Tools → Control history** over USB to see startup broadcast count, wake result and status recovery separately. Entering Wi-Fi starts a new boot with the camera link off.
 
@@ -107,9 +107,11 @@ For DJI R SDK, read **Tools → Control history** over USB to see startup broadc
 
 On the [hosted page](https://flosean.github.io/QuadREC/), connect through the flight controller. The configurator reads the module identity and checks the latest stable firmware. Select **Update available** or open **Tools → Update QuadREC firmware**. Check the model and versions, save any unsaved edits, then choose **Update to v…** and confirm. Wait for the module to restart and the page to verify the new version and build fingerprint. Power-cycle the FC when done.
 
+**Mini R5** uses the Mini R4 board ID. A connected module with the published build offers **Reinstall v1.5.6** in the hosted firmware panel. The R5 release provides only the OTA package. Both LEDs stay on when Link Pause is enabled.
+
 **Fast USB updates** are automatic with the new configurator and a module already running firmware with fast OTA support (1.5.6 or later). Leave Betaflight MSP at 115200. The first upgrade from older firmware uses the standard transfer. Later updates use independently compressed blocks and temporarily switch to 921600 baud when the flight controller confirms variable-rate passthrough and the module responds at that speed. The page reports the actual mode and elapsed time. A fixed-speed connection can still use compression. Wi-Fi updates keep their existing format.
 
-If the speed check fails before writing, the page waits for the module to return to 115200 and confirms communication before continuing. If an update is interrupted, keep power connected until the result is known. After checking the installed version, you can power-cycle both boards and select **Use standard USB updates** under **First installation or reconnecting?** before connecting again.
+If the speed check fails before writing, the page waits for the module to return to 115200 and confirms communication before continuing. If an update is interrupted, keep power connected until the result is known. After checking the installed version, you can power-cycle both boards and select **Use standard USB updates** under **Wiring and reconnection help** on the hosted site or **First installation or reconnecting?** offline before connecting again.
 
 If the hosted page still shows an earlier version after a release, check [the latest GitHub release](https://github.com/flosean/QuadREC/releases/latest). For an existing dual-slot installation, download the matching board's **update ZIP**, verify it against `SHA256SUMS.txt` and use the local update steps below. For a blank board or a migration from 1.0, follow the [USB installation guide](../../docs/build-and-flash.md#release-packages).
 

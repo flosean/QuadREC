@@ -41,6 +41,8 @@ def fetch_assets(release, folder, download):
     version = tag[1:]
     prefix = package_prefix(version)
     names = [prefix + chip + "-" + kind + ".zip" for chip in ("c3", "c6") for kind in ("usb", "update")]
+    if tuple(map(int, version.split("."))) >= (1, 5, 6):
+        names.append(prefix + "r5-update.zip")
     names.extend([prefix + "notices.zip", "SHA256SUMS.txt"])
     if download:
         subprocess.run(["gh", "release", "download", tag, "-R", REPO, "-D", str(folder)] +
@@ -72,13 +74,7 @@ def check_table(table, capacity):
     check(table == (header + trailer).ljust(0xc00, b"\xff"), "Unexpected partition layout")
 
 
-def publish_board(files, version, chip, chip_id, size, destination):
-    folder = destination / version / chip
-    folder.mkdir(parents=True)
-    prefix = package_prefix(version) + chip + "-"
-    board = "rotorrec_esp32" + chip
-    capacity = (size * 1024 * 1024 - 0x20000) // 2
-    update = files[prefix + "update.zip"]
+def parse_update(update, version, board, capacity):
     with ZipFile(io.BytesIO(update)) as archive:
         check(sorted(archive.namelist()) == ["app.bin", "manifest.json"], "Unexpected update contents")
         app = entry(archive, "app.bin", capacity)
@@ -88,6 +84,30 @@ def publish_board(files, version, chip, chip_id, size, destination):
                         sha256=sha(app), elf_sha256=app[176:208].hex())
         check(manifest == expected and app[48:80].split(b"\0")[0] == version.encode() and
               app[80:112].split(b"\0")[0] == board.encode(), "Application identity mismatch")
+    return app, expected
+
+
+def publish_r5(update, version, destination):
+    # R5 retains the Mini R4 application ID. Never select its firmware by USB chip ID.
+    board = "rotorrec_c3_mini_r4"
+    app, meta = parse_update(update, version, board, 0x1f0000)
+    check(len(app) >= 288 and len(app) % 4 == 0 and app[0] == 0xe9 and app[23] == 1 and
+          int.from_bytes(app[12:14], "little") == 5 and app[32:36] == bytes.fromhex("3254cdab") and
+          hashlib.sha256(app[:-32]).digest() == app[-32:], "Invalid R5 image")
+    folder = destination / version / "r5"
+    folder.mkdir(parents=True)
+    (folder / "update.zip").write_bytes(update)
+    return board, {"elf_sha256": meta["elf_sha256"], "update.zip": {"size": len(update), "sha256": sha(update)}}
+
+
+def publish_board(files, version, chip, chip_id, size, destination):
+    folder = destination / version / chip
+    folder.mkdir(parents=True)
+    prefix = package_prefix(version) + chip + "-"
+    board = "rotorrec_esp32" + chip
+    capacity = (size * 1024 * 1024 - 0x20000) // 2
+    update = files[prefix + "update.zip"]
+    app, expected = parse_update(update, version, board, capacity)
     with ZipFile(io.BytesIO(files[prefix + "usb.zip"])) as archive:
         offsets = {"bootloader/bootloader.bin": 0, "partition_table/partition-table.bin": 0x8000,
                    "ota_data_initial.bin": 0xf000, board + ".bin": 0x20000}
@@ -188,10 +208,14 @@ def main():
     for chip, chip_id, size in [("c3", 5, 4), ("c6", 13, 8)]:
         board, result = publish_board(files, version, chip, chip_id, size, fw)
         manifest["boards"][board] = result
+    r5 = files.get(package_prefix(version) + "r5-update.zip")
+    if r5:
+        board, result = publish_r5(r5, version, fw)
+        manifest["boards"][board] = result
     (fw / "latest.json").write_text(json.dumps(manifest), encoding="utf8")
     (fw / "notices.zip").write_bytes(files[package_prefix(version) + "notices.zip"])
     render_site(out)
-    print(f"Verified and staged QuadREC {version} for C3 and C6")
+    print(f"Verified and staged QuadREC {version} for " + ", ".join(manifest["boards"]))
 
 
 if __name__ == "__main__":

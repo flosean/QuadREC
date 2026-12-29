@@ -1,10 +1,10 @@
 # Changelog
 
-## 1.5.6 (local Flight build)
+## [1.5.6](https://github.com/flosean/QuadREC/releases/tag/v1.5.6) - 2026-12-29
 
 - The web configurator now negotiates 921600 baud and sends independent compressed blocks for compatible USB updates. Keep MSP at 115200. Existing installations use the standard path for their first upgrade.
 - Verify that the boot slot changed when reinstalling the same build. Show the transfer mode and elapsed time in the configurator.
-- Apply LED duty changes on the dual-LED Mini board.
+- Apply LED duty changes on the dual-LED Mini board. Publish an OTA-only Mini R5 package under the existing R4 firmware identity and offer a verified reinstall through the FC.
 
 ## [1.5.5](https://github.com/flosean/QuadREC/releases/tag/v1.5.5) - 2026-12-28
 

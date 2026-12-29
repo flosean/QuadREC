@@ -2,7 +2,7 @@
 
 Connect the computer to the **flight controller (FC) USB port** and select that port in the manager. Betaflight serial passthrough sends settings and firmware to QuadREC over its existing UART1 wiring. The manager works without BOOT or EN wiring and leaves the ESP ROM downloader unused.
 
-QuadREC v1.5.5 supports saved USER assignments, recording modes, delayed stops, OSD templates, C3 LED brightness, battery and telemetry warnings, Link Pause and reset operations. See [camera settings](camera-settings.md) for commands and restart checks. If you already have the dual-slot layout from 1.1 or later, go straight to [update packages](#update-packages).
+QuadREC v1.5.6 supports saved USER assignments, recording modes, delayed stops, OSD templates, C3 LED brightness, battery and telemetry warnings, Link Pause and reset operations. See [camera settings](camera-settings.md) for commands and restart checks. If you already have the dual-slot layout from 1.1 or later, go straight to [update packages](#update-packages).
 
 The Python manager offers a wired GUI and CLI. [Wi-Fi maintenance](../tools/web-configurator/README.md#use-wi-fi-on-a-phone) uses the same update package. Camera and FC control are suspended in Wi-Fi mode.
 
@@ -30,7 +30,7 @@ Use common ground and an FC UART with MSP enabled at 115200. Some FCs do not sup
 
 ## Open the Chrome configurator
 
-Open the [hosted configurator](https://flosean.github.io/QuadREC/) in desktop Chrome or Edge, or use the [offline ZIP](https://github.com/flosean/QuadREC/releases/download/v1.5.5/QuadREC-1.5.5-configurator.zip). To run the source locally, start a static server from the repository root.
+Open the [hosted configurator](https://flosean.github.io/QuadREC/) in desktop Chrome or Edge, or use the [offline ZIP](https://github.com/flosean/QuadREC/releases/download/v1.5.6/QuadREC-1.5.6-configurator.zip). To run the source locally, start a static server from the repository root.
 
 ```sh
 python -m http.server 8000 --bind 127.0.0.1 --directory tools/web-configurator
@@ -38,7 +38,7 @@ python -m http.server 8000 --bind 127.0.0.1 --directory tools/web-configurator
 
 For a local server, open `http://127.0.0.1:8000`. In the configurator, select the FC serial port and the wired UART, then connect. A blank UART selects only a single eligible MSP UART. The browser handles the same camera selection, pairing, USER/OSD/LED/battery/Link Pause settings and update ZIPs as the Python manager. See the [browser guide](../tools/web-configurator/README.md) for reconnect, cancellation and test instructions. A hosted copy requires HTTPS. The ESP USB console is not this management port.
 
-The 1.5.5 web and Python tools recognize numeric port IDs, named UARTs and per-slot MSP settings. If Betaflight omits the baud rate, the tool reads the selected slot with a command such as `get msp_2_baud`. It only opens passthrough after confirming MSP at 115200 on the selected hardware UART. The check leaves the FC settings unchanged.
+The 1.5.6 web and Python tools recognize numeric port IDs, named UARTs and per-slot MSP settings. If Betaflight omits the baud rate, the tool reads the selected slot with a command such as `get msp_2_baud`. It only opens passthrough after confirming MSP at 115200 on the selected hardware UART. The check leaves the FC settings unchanged.
 
 ## Open the Python manager
 
@@ -94,7 +94,7 @@ python tools/rotorrec_manager.py --port COM7 --direct pair --address AA:BB:CC:DD
 
 ## Update packages
 
-For an existing dual-slot installation, download the [v1.5.5 update ZIP for your board](build-and-flash.md#release-packages). Keep the ZIP intact and select it in the manager. The full USB installation package cannot be used for this step.
+For an existing dual-slot installation, download the [v1.5.6 update ZIP for your board](build-and-flash.md#release-packages). Keep the ZIP intact and select it in the manager. The full USB installation package cannot be used for this step.
 
 If you built the firmware locally, use `pack` to create an update ZIP. The second command sends it through the FC on COM7, UART2. Substitute your port and UART or use `--direct` if the FC is already in passthrough.
 
@@ -130,7 +130,7 @@ Wire layout, little endian: `RREC` magic (4), version `1` (1), command (1), nonz
 
 BEGIN is `<size:u32, layout:u32, board:char[32], version:char[32], sha256:byte[32]>`. DATA is `<offset:u32, bytes>`, maximum 1024 data bytes. Strings are NUL-padded. Camera IDs are 1=R SDK, 2=Action 2, 3=GoPro and 4=Osmo Nano. The first DATA chunk must contain the full image/app descriptor (at least 288 bytes). Bootloader and partition-table changes require USB installation and a new layout version.
 
-| Command | Operation in v1.5.5 |
+| Command | Operation in v1.5.6 |
 | --- | --- |
 | 12 | Read telemetry JSON. Unavailable values are `null`. |
 | 13, 14 | Read active and saved OSD templates (257 bytes each), or save one template block. |
@@ -139,6 +139,10 @@ BEGIN is `<size:u32, layout:u32, board:char[32], version:char[32], sha256:byte[3
 | 23 DJI_WAKE | When INFO reports a saved R SDK target, send one enable byte (0 or 1) and the seven bytes in `wake_peer` (address and type). Read INFO again to check the target and setting. |
 | 24 DIAGNOSTICS | With `diag_v=1` in INFO, read control observations and optional Nano timer bytes as JSON. This command has no request payload. |
 | 25 SET_UART_DIRECTION | Only when diagnostics contains both `uart_direction` and `saved_uart_direction`, send one byte (0 Auto, 1 Standard, 2 Reversed). Read back the saved value. The active setting changes at restart. |
+| 26 OTA_BAUD | Request 115200 or 921600 with a 32-bit little-endian value on a compatible USB session. Wait for the acknowledgement before switching. |
+| 27 OTA_PROBE | Read the module UART speed before starting a transfer. |
+| 28 Z_BEGIN | Begin a compressed update using the original 104-byte image header. |
+| 29 Z_DATA, 30 Z_LAST | Send an absolute compressed offset followed by a chunk. Use Z_LAST for the last chunk of each zlib block. |
 
 Firmware 1.4.1 adds optional `wake_broadcasts`, `wake_result` and `status_recovery` to diagnostics. These observations cover the current normal boot. The CLI command `python tools/rotorrec_manager.py --port COM7 uart-direction auto` restores automatic pin selection at the next startup. Replace COM7 with your port. The separate `--uart` option selects the FC port.
 

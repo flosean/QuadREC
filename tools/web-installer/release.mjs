@@ -8,6 +8,12 @@ export const boards = [
   { id: 'rotorrec_esp32c6', key: 'c6', chip: 'ESP32-C6', chipId: 13, size: '8MB', capacity: 0x3f0000, name: 'Waveshare ESP32-C6-LCD-1.47' },
 ];
 
+// USB chip and capacity cannot distinguish a Mini R5 from a C3-Zero.
+// Only the management protocol can select this OTA package.
+export const updateBoards = [...boards,
+  { id: 'rotorrec_c3_mini_r4', key: 'r5', capacity: 0x1f0000, name: 'QuadREC Mini R5 (R4 ID)' },
+];
+
 const stable = /^(0|[1-9]\d{0,5})\.(0|[1-9]\d{0,5})\.(0|[1-9]\d{0,5})$/;
 export function compareVersion(installed, latest) {
   if (!stable.test(installed) || !stable.test(latest)) return null;
@@ -46,6 +52,6 @@ export async function verifiedFile(release, board, name, max) {
 export async function getUpdate(release, board) {
   const pkg = await loadPackage(await verifiedFile(release, board, 'update.zip', 0x410000));
   const problem = updateProblem(pkg, { board: board.id, layout: 1, protocol: 1, capacity: board.capacity });
-  if (problem || pkg.metadata.version !== release.version) throw new Error(problem || 'Unexpected firmware version.');
+  if (problem || pkg.metadata.version !== release.version || pkg.metadata.elf_sha256 !== release.boards[board.id].elf_sha256) throw new Error(problem || 'Unexpected firmware version.');
   return pkg;
 }
