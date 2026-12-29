@@ -49,8 +49,27 @@ void ble_select_nano(bool enabled) {
 }
 
 static atomic_bool s_connecting;
+#ifdef QUADREC_SELECTED_LINK
+static atomic_bool s_abort;
+static atomic_uint s_callbacks;
+static _Atomic(const ble_delegate_t *) s_delegate;
+static atomic_bool s_delegated;
+void ble_delegate_init(const ble_delegate_t *handler) { s_delegate = handler; }
+void ble_delegate_enable(bool enable) { s_delegated = enable; }
+static _Atomic(ble_notify_callback_t) s_notify_cb;
+static _Atomic(connect_logic_state_callback_t) s_state_cb;
+#define CHECK_LINK true
+
+bool ble_selected_idle(void) {
+    return !s_connecting && !s_ble_profile.connection_status.is_connected && !s_callbacks;
+}
+void ble_selected_cancel(bool cancel) { s_abort = cancel; }
+bool ble_selected_cancelled(void) { return s_abort; }
+#else
+#define CHECK_LINK s_nano
 static ble_notify_callback_t s_notify_cb;
 static connect_logic_state_callback_t s_state_cb;
+#endif
 
 #define MIN_RSSI_THRESHOLD -80
 static esp_bd_addr_t best_addr;
@@ -70,6 +89,7 @@ static esp_bt_uuid_t s_notify_descr_uuid = {
     .uuid.uuid16 = ESP_GATT_UUID_CHAR_CLIENT_CONFIG,
 };
 
+#ifndef QUADREC_SELECTED_LINK
 static esp_ble_scan_params_t s_ble_scan_params = {
     .scan_type          = BLE_SCAN_TYPE_ACTIVE,
     .own_addr_type      = BLE_ADDR_TYPE_PUBLIC,
@@ -78,6 +98,7 @@ static esp_ble_scan_params_t s_ble_scan_params = {
     .scan_window        = 0x30,
     .scan_duplicate     = BLE_SCAN_DUPLICATE_DISABLE
 };
+#endif
 
 /* Callback declarations */
 static void gap_event_handler(esp_gap_ble_cb_event_t event, esp_ble_gap_cb_param_t *param);
@@ -190,9 +211,20 @@ static bool valid_address(const esp_bd_addr_t address)
     return memcmp(address, empty, sizeof(empty)) != 0;
 }
 
+static void try_to_connect(esp_bd_addr_t addr);
+
 esp_err_t ble_start_scanning_and_connect(bool reconnect) {
     s_target_absent = false;
     if (reconnect && !valid_address(best_addr)) return ESP_ERR_INVALID_ARG;
+#ifdef QUADREC_SELECTED_LINK
+    /* The list already performed discovery. Do not start a second scan or
+     * select by RSSI. The controller opens exactly the chosen address/type. */
+    if (!reconnect || !s_registered || s_abort || !ble_selected_idle()) return ESP_ERR_INVALID_STATE;
+    s_scan_finished = true;
+    s_diagnostics = (ble_diagnostics_t){.address_type = best_addr_type, .rssi = -128};
+    try_to_connect(best_addr);
+    return ESP_OK;
+#else
     s_is_reconnecting = reconnect;
     s_scan_finished = false;
     s_nano_ambiguous = false;
@@ -206,6 +238,7 @@ esp_err_t ble_start_scanning_and_connect(bool reconnect) {
     s_ble_scan_params.scan_window = first_scan && reconnect ? s_ble_scan_params.scan_interval : 0x30;
     first_scan = false;
     return esp_ble_gap_set_scan_params(&s_ble_scan_params);
+#endif
 }
 
 static void try_to_connect(esp_bd_addr_t addr) {
@@ -282,6 +315,11 @@ static esp_err_t wait_for_setup_write(esp_err_t queued) {
 }
 
 static esp_err_t write_char(uint16_t conn_id, uint16_t handle, const uint8_t *data, size_t length, bool response) {
+#ifdef QUADREC_SELECTED_LINK
+    if (s_abort || conn_id != s_ble_profile.conn_id || !handle ||
+        handle != (response ? s_ble_profile.notify_char_handle : s_ble_profile.write_char_handle))
+        return ESP_ERR_INVALID_STATE;
+#endif
     if (!s_ble_profile.connection_status.is_connected) {
         ESP_LOGW(TAG, "Not connected, skip write_%s_response", response ? "with" : "without");
         return ESP_FAIL;
@@ -371,9 +409,24 @@ static bool bsp_link_is_dji_camera_adv(esp_ble_gap_cb_param_t *scan_result) {
 }
 
 static void gap_event_handler(esp_gap_ble_cb_event_t event, esp_ble_gap_cb_param_t *param) {
-    bool candidate = event == ESP_GAP_BLE_SCAN_RESULT_EVT &&
-        param->scan_rst.search_evt == ESP_GAP_SEARCH_INQ_RES_EVT && bsp_link_is_dji_camera_adv(param);
+    bool result = event == ESP_GAP_BLE_SCAN_RESULT_EVT &&
+        param->scan_rst.search_evt == ESP_GAP_SEARCH_INQ_RES_EVT &&
+        param->scan_rst.adv_data_len + param->scan_rst.scan_rsp_len <= sizeof(param->scan_rst.ble_adv);
+    uint8_t candidate = result && bsp_link_is_dji_camera_adv(param) ? PICK_DJI : 0;
+#ifdef QUADREC_SELECTED_LINK
+    const ble_delegate_t *handler = s_delegate;
+    if (handler && result && !candidate &&
+        handler->candidate(param->scan_rst.ble_adv, param->scan_rst.adv_data_len)) candidate = PICK_GOPRO;
+#endif
     if (picker_gap(event, param, candidate)) return;
+#ifdef QUADREC_SELECTED_LINK
+    ++s_callbacks;
+    if (handler && s_delegated) handler->gap(event, param);
+    --s_callbacks;
+    /* No fallback scanner owns the radio. A late scan callback must never
+     * open a connection or choose an arbitrary peer. */
+    return;
+#endif
     switch (event) {
     case ESP_GAP_BLE_SCAN_PARAM_SET_COMPLETE_EVT:
         ESP_LOGI(TAG, "ESP_GAP_BLE_SCAN_PARAM_SET_COMPLETE_EVT");
@@ -465,6 +518,17 @@ static bool current_connection(uint16_t id) {
 }
 
 static void gattc_event_handler(esp_gattc_cb_event_t event, esp_gatt_if_t gattc_if, esp_ble_gattc_cb_param_t *param) {
+#ifdef QUADREC_SELECTED_LINK
+    ++s_callbacks;
+    const ble_delegate_t *handler = s_delegated ? s_delegate : NULL;
+    if (handler && event != ESP_GATTC_REG_EVT && event != ESP_GATTC_CONNECT_EVT &&
+        event != ESP_GATTC_OPEN_EVT && event != ESP_GATTC_DISCONNECT_EVT &&
+        event != ESP_GATTC_CANCEL_OPEN_EVT) {
+        handler->gatt(event, param);
+        --s_callbacks;
+        return;
+    }
+#endif
     switch (event) {
     case ESP_GATTC_REG_EVT: {
         if (param->reg.status == ESP_GATT_OK) {
@@ -478,15 +542,21 @@ static void gattc_event_handler(esp_gattc_cb_event_t event, esp_gatt_if_t gattc_
         break;
     }
     case ESP_GATTC_CONNECT_EVT: {
+#ifdef QUADREC_SELECTED_LINK
+        if (!s_connecting || s_ble_profile.connection_status.is_connected) {
+            esp_ble_gattc_close(gattc_if, param->connect.conn_id);
+            break;
+        }
+#endif
         if (!picker_matches(param->connect.remote_bda, param->connect.ble_addr_type) ||
-            (s_nano && !nano_same_peer(best_addr, best_addr_type, param->connect.remote_bda,
+            (CHECK_LINK && !nano_same_peer(best_addr, best_addr_type, param->connect.remote_bda,
                                      param->connect.ble_addr_type))) {
             esp_ble_gattc_close(gattc_if, param->connect.conn_id);
             break;
         }
         s_ble_profile.conn_id = param->connect.conn_id;
-        s_ble_profile.connection_status.is_connected = true;
         memcpy(s_ble_profile.remote_bda, param->connect.remote_bda, sizeof(esp_bd_addr_t));
+        s_ble_profile.connection_status.is_connected = true;
         ESP_LOGI(TAG, "Connected, conn_id=%d", s_ble_profile.conn_id);
         s_diagnostics.mtu = 0;
         s_diagnostics.target_service_found = false;
@@ -495,13 +565,22 @@ static void gattc_event_handler(esp_gattc_cb_event_t event, esp_gatt_if_t gattc_
         ESP_LOGI(TAG, "Connect to camera MAC: %02X:%02X:%02X:%02X:%02X:%02X",
                  mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
 
+#ifdef QUADREC_SELECTED_LINK
+        if (handler) break;
+#endif
         if (esp_ble_gattc_send_mtu_req(gattc_if, param->connect.conn_id) != ESP_OK && s_nano) {
             ble_disconnect();
         }
         break;
     }
     case ESP_GATTC_OPEN_EVT: {
+#ifdef QUADREC_SELECTED_LINK
+        if (memcmp(best_addr, param->open.remote_bda, ESP_BD_ADDR_LEN)) break;
+#endif
         s_connecting = false;
+#ifdef QUADREC_SELECTED_LINK
+        if (handler) handler->gatt(event, param);
+#endif
         if (param->open.status != ESP_GATT_OK) {
             ESP_LOGE(TAG, "Open failed, status=%d", param->open.status);
             break;
@@ -510,7 +589,7 @@ static void gattc_event_handler(esp_gattc_cb_event_t event, esp_gatt_if_t gattc_
         break;
     }
     case ESP_GATTC_CFG_MTU_EVT: {
-        if (s_nano && !current_connection(param->cfg_mtu.conn_id)) break;
+        if (CHECK_LINK && !current_connection(param->cfg_mtu.conn_id)) break;
         if (param->cfg_mtu.status != ESP_GATT_OK) {
             ESP_LOGE(TAG, "Config MTU Error, status=%d", param->cfg_mtu.status);
         }
@@ -530,7 +609,7 @@ static void gattc_event_handler(esp_gattc_cb_event_t event, esp_gatt_if_t gattc_
         break;
     }
     case ESP_GATTC_SEARCH_RES_EVT: {
-        if (s_nano && !current_connection(param->search_res.conn_id)) break;
+        if (CHECK_LINK && !current_connection(param->search_res.conn_id)) break;
         if (param->search_res.srvc_id.uuid.len == ESP_UUID_LEN_16) {
             ESP_LOGD(TAG, "ACTION2_DIAG service uuid=0x%04x range=0x%04x-0x%04x",
                      param->search_res.srvc_id.uuid.uuid.uuid16,
@@ -553,10 +632,10 @@ static void gattc_event_handler(esp_gattc_cb_event_t event, esp_gatt_if_t gattc_
         break;
     }
     case ESP_GATTC_SEARCH_CMPL_EVT: {
-        if (s_nano && !current_connection(param->search_cmpl.conn_id)) break;
-        if (param->search_cmpl.status != ESP_GATT_OK || (s_nano && !s_diagnostics.target_service_found)) {
+        if (CHECK_LINK && !current_connection(param->search_cmpl.conn_id)) break;
+        if (param->search_cmpl.status != ESP_GATT_OK || (CHECK_LINK && !s_diagnostics.target_service_found)) {
             ESP_LOGE(TAG, "Service search failed, status=%d", param->search_cmpl.status);
-            if (s_nano) ble_disconnect();
+            if (CHECK_LINK) ble_disconnect();
             break;
         }
         ESP_LOGI(TAG, "Service search complete, next get char by UUID");
@@ -577,6 +656,12 @@ static void gattc_event_handler(esp_gattc_cb_event_t event, esp_gatt_if_t gattc_
         break;
     }
     case ESP_GATTC_REG_FOR_NOTIFY_EVT: {
+#ifdef QUADREC_SELECTED_LINK
+        if (!s_ble_profile.connection_status.is_connected || !param->reg_for_notify.handle ||
+            (param->reg_for_notify.handle != s_ble_profile.notify_char_handle &&
+             param->reg_for_notify.handle != s_ble_profile.write_char_handle &&
+             param->reg_for_notify.handle != s_ble_profile.read_char_handle)) break;
+#endif
         bool required = s_nano || param->reg_for_notify.handle == s_ble_profile.notify_char_handle;
         if (required) {
             int state = s_setup;
@@ -613,6 +698,14 @@ static void gattc_event_handler(esp_gattc_cb_event_t event, esp_gatt_if_t gattc_
         break;
     }
     case ESP_GATTC_NOTIFY_EVT: {
+#ifdef QUADREC_SELECTED_LINK
+        if (!current_connection(param->notify.conn_id) ||
+            memcmp(param->notify.remote_bda, s_ble_profile.remote_bda, ESP_BD_ADDR_LEN) ||
+            !param->notify.handle ||
+            (param->notify.handle != s_ble_profile.notify_char_handle &&
+             param->notify.handle != s_ble_profile.write_char_handle &&
+             param->notify.handle != s_ble_profile.read_char_handle)) break;
+#endif
         // connect_logic installs the R SDK parser before discovery. Only pass
         // Nano traffic once its own handler has started the FFF4 value write.
         if (s_nano && s_setup != NANO_ENABLE && s_setup != NANO_READY) break;
@@ -623,13 +716,16 @@ static void gattc_event_handler(esp_gattc_cb_event_t event, esp_gatt_if_t gattc_
         ESP_LOGD(TAG, "ACTION2_DIAG RX notify handle=0x%04x len=%u indication=%u",
                  param->notify.handle, param->notify.value_len, param->notify.is_notify ? 0 : 1);
         ESP_LOG_BUFFER_HEX_LEVEL(TAG, param->notify.value, param->notify.value_len, ESP_LOG_DEBUG);
-        if (s_notify_cb) {
-            s_notify_cb(param->notify.value, param->notify.value_len);
-        }
+        ble_notify_callback_t notify = s_notify_cb;
+        if (notify) notify(param->notify.value, param->notify.value_len);
 
         break;
     }
     case ESP_GATTC_CANCEL_OPEN_EVT:
+#ifdef QUADREC_SELECTED_LINK
+        if (memcmp(best_addr, param->cancel_open.remote_bda, ESP_BD_ADDR_LEN) ||
+            param->cancel_open.status != ESP_GATT_OK) break;
+#endif
         s_connecting = false;
         ESP_LOGI(TAG, "Pending connection cancelled, status=%d", param->cancel_open.status);
         break;
@@ -664,12 +760,20 @@ static void gattc_event_handler(esp_gattc_cb_event_t event, esp_gatt_if_t gattc_
         }
         break;
     case ESP_GATTC_DISCONNECT_EVT: {
-        if (s_nano && (!current_connection(param->disconnect.conn_id) ||
+        if (CHECK_LINK && (!current_connection(param->disconnect.conn_id) ||
                        memcmp(param->disconnect.remote_bda, s_ble_profile.remote_bda, ESP_BD_ADDR_LEN))) break;
         s_ble_profile.connection_status.is_connected = false;
+#ifdef QUADREC_SELECTED_LINK
+        if (handler) handler->gatt(event, param);
+#endif
         s_setup = SETUP_FAILED;
         s_setup_cccd = 0;
-        if (s_nano) {
+        if (CHECK_LINK) {
+            if (s_ble_profile.read_char_handle) {
+                esp_ble_gattc_unregister_for_notify(gattc_if, s_ble_profile.remote_bda,
+                                                   s_ble_profile.read_char_handle);
+                s_ble_profile.read_char_handle = 0;
+            }
             if (s_ble_profile.notify_char_handle) {
                 esp_ble_gattc_unregister_for_notify(gattc_if, s_ble_profile.remote_bda,
                                                    s_ble_profile.notify_char_handle);
@@ -688,12 +792,14 @@ static void gattc_event_handler(esp_gattc_cb_event_t event, esp_gatt_if_t gattc_
         s_connecting = false;
         ESP_LOGI(TAG, "Disconnected, reason=0x%x", param->disconnect.reason);
 
-        if (s_state_cb) {
-            s_state_cb();
-        }
+        connect_logic_state_callback_t disconnected = s_state_cb;
+        if (disconnected) disconnected();
         break;
     }
     default:
         break;
     }
+#ifdef QUADREC_SELECTED_LINK
+    --s_callbacks;
+#endif
 }

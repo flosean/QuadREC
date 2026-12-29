@@ -173,8 +173,8 @@ static void select_nano(void)
     const uint8_t stronger[6] = {99}, empty[] = {0};
     char report[300];
     assert(picker_begin(tick) && picker_report(report, sizeof(report), tick) > 0);
-    observe(stronger, 1, -30, empty, 1, 0);
-    observe(s_ble_profile.remote_bda, 1, -60, empty, 1, 0);
+    observe(stronger, 1, -30, empty, 1, 0, PICK_DJI);
+    observe(s_ble_profile.remote_bda, 1, -60, empty, 1, 0, PICK_DJI);
     scan_end(true);
     assert(picker_choose(pick.id, 1, tick));
     dji_nano_request_pairing();

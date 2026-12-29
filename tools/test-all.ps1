@@ -27,6 +27,7 @@ $commands = @(
     }
     if ($all -or $Suite -eq 'gopro') {
         New-RotorRecTestCommand gopro "$control $camera/gopro/gopro_protocol.c"
+        New-RotorRecTestCommand gopro_session "$common $camera/gopro/gopro_protocol.c $camera/gopro/gopro_session.c"
     }
     if ($all -or $Suite -eq 'dji') {
         $sdk = '../components/dji_camera_sdk'

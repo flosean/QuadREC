@@ -10,7 +10,10 @@ typedef enum {
     PICK_SAVED, PICK_FAILED, PICK_SCAN_ERROR, PICK_SAVE_ERROR
 } picker_phase_t;
 enum { PICK_LIMIT = 8 };
-typedef struct { uint8_t key[7]; int rssi; char name[25]; } picker_peer_t;
+/* Advertisement family only. Authentication and the first status report
+ * determine whether the selected camera is actually supported. */
+enum { PICK_DJI = 1, PICK_GOPRO = 2 };
+typedef struct { uint8_t key[7], kind; int rssi; char name[25]; } picker_peer_t;
 typedef struct {
     picker_phase_t phase;
     uint32_t id;
@@ -37,5 +40,5 @@ void picker_link_end(void);
 bool picker_matches(const uint8_t address[6], uint8_t type);
 #ifdef ESP_PLATFORM
 #include "esp_gap_ble_api.h"
-bool picker_gap(esp_gap_ble_cb_event_t event, esp_ble_gap_cb_param_t *p, bool matches);
+bool picker_gap(esp_gap_ble_cb_event_t event, esp_ble_gap_cb_param_t *p, uint8_t kind);
 #endif

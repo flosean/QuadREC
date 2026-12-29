@@ -20,23 +20,24 @@ int main(void)
     picker_cancel();
     assert(picker_used());
     assert(picker_begin(3));
-    observe(a, 1, -12, adv, 3, 6);
+    observe(a, 1, -12, adv, 3, 6, PICK_DJI);
     check(4, "waiting");
     scan_end(true);
     check(5, "scanning");
     assert(!pick.count && !picker_choose(pick.id, 0, 5));
-    observe(a, 2, -5, adv, 3, 6);
-    observe(a, 1, -120, adv, 3, 6);
-    observe(a, 1, -44, bad, 3, 0);
-    observe(a, 0, -22, bad, 3, 0);
+    observe(a, 2, -5, adv, 3, 6, PICK_DJI);
+    observe(a, 1, -120, adv, 3, 6, PICK_DJI);
+    observe(a, 1, -44, bad, 3, 0, PICK_DJI);
+    observe(a, 0, -22, bad, 3, 0, PICK_GOPRO);
     scan_end(true);
-    observe(a, 1, -5, adv, 3, 6);
+    observe(a, 1, -5, adv, 3, 6, PICK_DJI);
     assert(pick.count == 2 && pick.list[0].key[6] == 0 && pick.list[1].rssi == -44);
     check(8, "ready");
     picker_snapshot_t ready;
     picker_snapshot(&ready, 8);
     assert(ready.phase == PICK_READY && ready.count == 2 && ready.id == pick.id);
     assert(ready.peers[0].key[6] == 0 && ready.peers[1].key[6] == 1);
+    assert(ready.peers[0].kind == PICK_GOPRO && ready.peers[1].kind == PICK_DJI);
     assert(ready.peers[1].rssi == -44 && !strcmp(ready.peers[1].name, "A???"));
     assert(strstr(report, "A???") && strstr(report, "01:00:00:00:00:00"));
     assert(!picker_choose(pick.id-1, 1, 8) && !picker_choose(pick.id, 2, 8));
@@ -56,7 +57,7 @@ int main(void)
     check(UINT32_MAX-5, "scanning");
     for (int i = 1; i <= 20; ++i) {
         a[0] = (uint8_t)i;
-        observe(a, 1, -125+i, full, sizeof(full), 0);
+        observe(a, 1, -125+i, full, sizeof(full), 0, PICK_DJI);
     }
     scan_end(true);
     check(100, "ready");

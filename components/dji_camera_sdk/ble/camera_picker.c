@@ -82,10 +82,10 @@ static void read_name(char name[25], const uint8_t *p, size_t size)
 }
 
 static void observe(const uint8_t address[6], uint8_t type, int rssi,
-                    const uint8_t *data, size_t adv, size_t rsp)
+                    const uint8_t *data, size_t adv, size_t rsp, uint8_t kind)
 {
     if (type > 1 || rssi < -127 || rssi > 20 || !memcmp(address, (uint8_t[6]){0}, 6)) return;
-    picker_peer_t item = {.rssi = rssi};
+    picker_peer_t item = {.rssi = rssi, .kind = kind};
     memcpy(item.key, address, 6);
     item.key[6] = type;
     read_name(item.name, data, adv);
@@ -124,7 +124,7 @@ static esp_ble_scan_params_t params = {
     .scan_filter_policy = BLE_SCAN_FILTER_ALLOW_ALL, .scan_interval = 0x50, .scan_window = 0x30,
     .scan_duplicate = BLE_SCAN_DUPLICATE_ENABLE,
 };
-bool picker_gap(esp_gap_ble_cb_event_t event, esp_ble_gap_cb_param_t *p, bool matches)
+bool picker_gap(esp_gap_ble_cb_event_t event, esp_ble_gap_cb_param_t *p, uint8_t kind)
 {
     LOCK(); bool owned = pick.scanning; UNLOCK();
     if (!owned) return false;
@@ -141,10 +141,10 @@ bool picker_gap(esp_gap_ble_cb_event_t event, esp_ble_gap_cb_param_t *p, bool ma
         break;
     case ESP_GAP_BLE_SCAN_RESULT_EVT:
         if (p->scan_rst.search_evt == ESP_GAP_SEARCH_INQ_CMPL_EVT) scan_end(true);
-        else if (matches && p->scan_rst.search_evt == ESP_GAP_SEARCH_INQ_RES_EVT &&
+        else if (kind && p->scan_rst.search_evt == ESP_GAP_SEARCH_INQ_RES_EVT &&
                  p->scan_rst.adv_data_len + p->scan_rst.scan_rsp_len <= sizeof(p->scan_rst.ble_adv))
             observe(p->scan_rst.bda, p->scan_rst.ble_addr_type, p->scan_rst.rssi,
-                    p->scan_rst.ble_adv, p->scan_rst.adv_data_len, p->scan_rst.scan_rsp_len);
+                    p->scan_rst.ble_adv, p->scan_rst.adv_data_len, p->scan_rst.scan_rsp_len, kind);
         break;
     default: return false;
     }

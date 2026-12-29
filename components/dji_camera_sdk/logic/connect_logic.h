@@ -39,6 +39,7 @@ int connect_logic_ble_init(void);
 int connect_logic_ble_connect(bool is_reconnecting);
 
 int connect_logic_ble_disconnect(void);
+void receive_camera_disconnect_handler(void);
 
 /* Protocol result: 0 accepted, -1 transport/malformed reply, -2 explicit rejection. */
 #define CONNECT_PROTOCOL_REJECTED (-2)

@@ -99,10 +99,8 @@ static void reply(uint8_t src, uint8_t dest, uint16_t seq, uint16_t cmd, const u
     assert(len && notify);
     notify(frame, 7); notify(frame + 7, len - 7);
 }
-static void push_status(uint8_t raw) {
-    const uint8_t data[6] = {0, raw};
-    reply(1, 0x53, 9, 0x0270, data, sizeof(data));
-}
+static void push_status(uint8_t raw);
+static uint16_t query_seq;
 static bool delay_identity, identity_pending;
 static uint16_t identity_seq;
 static const uint8_t identity[] = {0, 0xff, 0x55, 0x53, 0};
@@ -133,10 +131,19 @@ static int ble_write_without_response(uint16_t conn, uint16_t h, const uint8_t *
     if (f.command_set == 2) assert(p[5] == 1);
     switch (cmd) {
     case 0x0745: ++sessions; pair_seq = f.sequence; break;
+#ifdef QUADREC_SELECTED_LINK
+    case 0x0746:
+        assert(f.flags == 0xc0 && f.payload_length == 1 && f.payload[0] == 1 && f.receiver == 7);
+        return reject_write ? ESP_FAIL : ESP_OK;
+#endif
     case 0x002b: case 0: break;
     case 0x0270:
         assert(f.flags == 0x20 && f.payload_length == 1 && *f.payload == 1);
-        if (status) push_status(status);
+        query_seq = f.sequence;
+        if (status) {
+            const uint8_t data[6] = {0, status};
+            reply(1, 0x53, query_seq, 0x0270, data, sizeof(data));
+        }
         break;
     case 0x02eb: {
         assert(f.flags == 0x20 && f.payload_length == 13 && f.payload[0] == 6);
@@ -191,6 +198,30 @@ static int ble_write_without_response(uint16_t conn, uint16_t h, const uint8_t *
 }
 
 #include "camera/dji/dji_action2.c"
+
+static void push_status(uint8_t raw)
+{
+#ifdef QUADREC_SELECTED_LINK
+    uint8_t previous = status;
+    status = raw;
+    query_status();
+    status = previous;
+#else
+    const uint8_t data[6] = {0, raw};
+    reply(1, 0x53, 9, 0x0270, data, sizeof(data));
+#endif
+}
+
+#ifdef QUADREC_SELECTED_LINK
+static unsigned samples;
+static uint32_t sample_ms;
+static void observed(uint32_t when)
+{
+    assert(dji_action2_is_ready());
+    sample_ms = when;
+    ++samples;
+}
+#endif
 
 static dji_action2_state_t state(void) {
     dji_action2_state_t c;
@@ -380,11 +411,55 @@ int main(void)
     dji_action2_load_profile();
     assert(s_mac[0] == 99 && !s_address_type);
     unsigned baseline = profile_writes;
+#ifdef QUADREC_SELECTED_LINK
+    assert(dji_action2_idle());
+    dji_action2_observe(observed);
+#endif
     for (int i = 0; i < 3; ++i) {
         dji_action2_reset();
         assert(dji_action2_begin_selected() == ESP_OK);
         push_status(1);
+#ifdef QUADREC_SELECTED_LINK
+        reply(1, 0x53, pair_seq, 0x0745, paired, sizeof(paired));
+        reply(7, 2, pair_seq, 0x0745, paired, sizeof(paired));
+        reply(7, 0x53, (uint16_t)(pair_seq - 1), 0x0745, paired, sizeof(paired));
+        assert(!dji_action2_is_ready());
+        if (i) {
+            uint8_t bytes[32], yes = 1;
+            size_t n = duml_build(bytes, sizeof(bytes), 7, 0x53, 42, 0x40, 7, 0x46, &yes, 1);
+            assert(n);
+            reject_write = true;
+            notify(bytes, n);
+            assert(!dji_action2_is_ready());
+            reject_write = false;
+            notify(bytes, n);
+        } else
+#endif
         reply(7, 0x53, pair_seq, 0x0745, paired, sizeof(paired));
+#ifdef QUADREC_SELECTED_LINK
+        assert(!samples && !dji_action2_idle());
+        tick += 50;
+        push_status(0x41);
+        assert(samples == 1 && sample_ms == tick && !state().recording_valid);
+        uint16_t older = query_seq;
+        tick += 20;
+        push_status(0x81);
+        assert(samples == 2 && sample_ms == tick && state().recording);
+        const uint8_t standby_reply[] = {0, 1, 0, 0, 0, 0};
+        reply(1, 0x53, older, 0x0270, standby_reply, sizeof(standby_reply));
+        reply(1, 0x53, query_seq, 0x0270, standby_reply, sizeof(standby_reply));
+        assert(state().recording && samples == 2);
+        uint32_t received = sample_ms;
+        tick += 150;
+        assert(state().recording_valid && samples == 2 && sample_ms == received);
+        assert(profile_writes == baseline);
+        disconnect_cb();
+        assert(!dji_action2_idle());
+        worker(NULL);
+        assert(dji_action2_idle());
+        samples = 0;
+        continue;
+#else
         assert(!dji_action2_confirm_selected() && profile_writes == baseline);
         if (i) {
             fail_commit = i == 1;
@@ -396,6 +471,7 @@ int main(void)
         disconnect_cb();
         dji_action2_load_profile();
         assert(s_mac[0] == (i == 2 ? 1 : 99) && s_address_type == (i == 2));
+#endif
     }
     puts("Action 2 session, DUML telemetry, expiry, mode readback, REC confirmation and STOP guards passed.");
     return 0;
