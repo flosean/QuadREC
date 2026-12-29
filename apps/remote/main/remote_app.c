@@ -15,12 +15,13 @@ static void hint(remote_app_t *a, const char *text, uint32_t now)
     a->hint_ms = now;
 }
 
-static void connect_target(remote_app_t *a, remote_peer_t peer, uint32_t now)
+static void connect_target(remote_app_t *a, remote_peer_t peer, bool pair, uint32_t now)
 {
     if (!remote_begin(&a->session, peer)) return;
     remote_job_t job = {.type = JOB_CONNECT, .link = a->session.link};
-    job.remembered = a->page != PAGE_SCAN && a->page != PAGE_DJI &&
-                     remote_find(&a->book, peer) != REMOTE_NONE;
+    job.remembered = !pair && remote_find(&a->book, peer) != REMOTE_NONE;
+    a->pairing = !job.remembered;
+    a->pair_rejected = false;
     a->telemetry = (camera_telemetry_t){0};
     a->verified = false;
     a->started_ms = now;
@@ -33,7 +34,7 @@ void remote_app_init(remote_app_t *a, remote_book_t book, remote_writer_t write,
 {
     *a = (remote_app_t){.book = book, .submit = submit, .write = write};
     remote_screen_wake(&a->screen, now);
-    if (book.last < book.count) connect_target(a, book.entries[book.last].peer, now);
+    if (book.last < book.count) connect_target(a, book.entries[book.last].peer, false, now);
 }
 
 static bool close_for(remote_app_t *a, remote_action_t action, unsigned slot, uint32_t now)
@@ -164,13 +165,13 @@ void remote_action(remote_app_t *a, remote_action_t action, unsigned slot, uint3
         if (a->found.dji_candidates && a->found.peers[slot].protocol == CAMERA_PROTOCOL_DJI_ACTION2) {
             a->selected = slot;
             page(a, PAGE_DJI);
-        } else connect_target(a, a->found.peers[slot], now);
+        } else connect_target(a, a->found.peers[slot], true, now);
         break;
     case UI_DJI:
         if (a->page == PAGE_DJI && a->selected < a->found.count && slot < 2) {
             remote_peer_t peer = a->found.peers[a->selected];
             peer.protocol = slot ? CAMERA_PROTOCOL_DJI_RSDK : CAMERA_PROTOCOL_DJI_ACTION2;
-            connect_target(a, peer, now);
+            connect_target(a, peer, true, now);
         }
         break;
     case UI_LOCK:
@@ -179,7 +180,9 @@ void remote_action(remote_app_t *a, remote_action_t action, unsigned slot, uint3
         break;
     case UI_UNLOCK:
         a->locked = false;
-        page(a, !a->session.connected && a->session.link.generation ? PAGE_OFFLINE : PAGE_HOME);
+        /* A retired link retains its generation for rejecting old replies.
+         * It may have been deliberately left or removed. */
+        page(a, a->page);
         break;
     case UI_HOME:
         page(a, PAGE_HOME);
@@ -278,17 +281,25 @@ void remote_action(remote_app_t *a, remote_action_t action, unsigned slot, uint3
     case UI_REMOVE:
         if (a->page != PAGE_FORGET || a->selected >= candidate.count || a->session.uncertain) break;
         if (current(a, a->selected)) close_for(a, UI_REMOVE, a->selected, now);
-        else if (remote_forget(&candidate, a->selected) && save(a, &candidate, now))
+        else if (remote_forget(&candidate, a->selected)) {
             page(a, PAGE_CAMERAS);
+            save(a, &candidate, now);
+        }
         break;
     case UI_CAMERAS:
         page(a, PAGE_CAMERAS);
         break;
     case UI_SWITCH:
         if (slot >= a->book.count || a->scanning || a->session.uncertain) break;
-        if (!a->session.connected) connect_target(a, a->book.entries[slot].peer, now);
+        if (!a->session.connected) connect_target(a, a->book.entries[slot].peer, false, now);
         else if (remote_same_peer(a->session.link.peer, a->book.entries[slot].peer)) page(a, PAGE_HOME);
         else close_for(a, UI_SWITCH, slot, now);
+        break;
+    case UI_REPAIR:
+        if (slot >= a->book.count || a->scanning || a->session.uncertain ||
+            a->book.entries[slot].peer.protocol != CAMERA_PROTOCOL_DJI_RSDK) break;
+        if (a->session.connected) close_for(a, UI_REPAIR, slot, now);
+        else connect_target(a, a->book.entries[slot].peer, true, now);
         break;
     case UI_LEAVE:
         if (a->session.connected) break;
@@ -296,8 +307,8 @@ void remote_action(remote_app_t *a, remote_action_t action, unsigned slot, uint3
         page(a, PAGE_CAMERAS);
         break;
     case UI_RETRY:
-        if (!a->session.connected && a->session.link.generation)
-            connect_target(a, a->session.link.peer, now);
+        if (a->page == PAGE_OFFLINE && !a->session.connected && a->session.link.generation)
+            connect_target(a, a->session.link.peer, a->pairing, now);
         break;
     case UI_RECOVER:
         if (a->verified && (!remote_status_known(&a->session, now) || a->session.uncertain ||
@@ -358,6 +369,7 @@ void remote_camera(remote_app_t *a, remote_link_t link, const camera_controller_
     if (!remote_status_known(&a->session, now)) return;
 
     a->verified = true;
+    a->pairing = false;
     a->save_error = false;
     page(a, PAGE_HOME);
     remote_screen_wake(&a->screen, now);

@@ -5,6 +5,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "remote_ble.h"
+#include "remote_scene.h"
 #include "camera_picker.h"
 #include "connect_logic.h"
 #define RR_CONTROLLER_HOST_TEST
@@ -529,6 +530,14 @@ int main(void)
         remote_action(&app, UI_DJI, 1, ++clock_ms);
         schedule();
         if (rs_cancel) schedule(); /* Drain the retired generation's queued close. */
+        if (rs_reject) {
+            remote_scene_t scene;
+            remote_scene(&scene, &app, clock_ms, -1);
+            bool rejected = false;
+            for (unsigned j = 0; j < scene.count; ++j)
+                rejected |= !strcmp(scene.elements[j].text, "相機已拒絕配對");
+            assert(rejected);
+        }
         assert(!app.verified && app.book.count == 4 && !rs_actions);
         if (trial < 2) assert(!selected_rs && !claimed && !protocol);
     }

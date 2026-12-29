@@ -466,6 +466,79 @@ static bool has_element(remote_app_t *app, uint32_t now, const char *label, remo
     return false;
 }
 
+static void manage_book(void)
+{
+    remote_app_t app;
+    remote_book_t book = remote_defaults();
+    remote_peer_t second = front, third = front;
+    second.address[3]++;
+    third.type = 1;
+    assert(remote_remember(&book, front) && remote_remember(&book, second) && remote_remember(&book, third));
+    book.entries[2].auto_video = true;
+    remote_app_init(&app, book, write_book, submit, 0);
+    camera_controller_state_t ready = {.phase=CAMERA_PHASE_READY, .protocol=front.protocol,
+                                      .link_connected=true, .recording_valid=true};
+    remote_camera(&app, job.link, &ready, at(10), 10);
+    assert(has_element(&app, 11, "Action 2  0506-B", UI_NONE));
+    remote_action(&app, UI_CAMERAS, 0, 15);
+    assert(has_element(&app, 16, "Action 2  0506-A", UI_NONE));
+    assert(has_element(&app, 16, "Action 2  0506-C", UI_NONE));
+    remote_action(&app, UI_SETTINGS, 0, 17);
+    remote_action(&app, UI_MANAGE, 2, 18);
+    assert(has_element(&app, 19, "Action 2  0506-B", UI_NONE));
+    remote_action(&app, UI_FORGET, 0, 20);
+    assert(has_element(&app, 21, "Action 2  0506-B", UI_NONE));
+    fail_write = true;
+    remote_action(&app, UI_REMOVE, 0, 22);
+    remote_lost(&app, job.link, 23);
+    assert(app.page == PAGE_CAMERAS && !app.verified && app.book.last == 2 && app.book.count == 3);
+    assert(app.book.entries[2].auto_video && has_element(&app, 24, "儲存失敗", UI_NONE));
+    fail_write = false;
+    remote_action(&app, UI_MANAGE, 2, 25);
+    remote_action(&app, UI_FORGET, 0, 26);
+    remote_action(&app, UI_REMOVE, 0, 27);
+    unsigned before = jobs;
+    remote_action(&app, UI_LOCAL, 0, 28);
+    remote_action(&app, UI_LOCK, 0, 29);
+    remote_action(&app, UI_UNLOCK, 0, 30);
+    remote_action(&app, UI_RETRY, 0, 31);
+    assert(!app.locked && app.page == PAGE_HOME && jobs == before && app.book.count == 2);
+    remote_action(&app, UI_ADD, 0, 32);
+    remote_scan_t list = {.count=3, .peers={third, front, second}, .dji_candidates=true};
+    remote_discovered(&app, app.scan_id, &list, 33);
+    assert(has_element(&app, 34, "DJI  0506-B", UI_NONE) && has_element(&app, 34, "DJI  0506-A", UI_NONE));
+    remote_action(&app, UI_PICK, 0, 35);
+    remote_action(&app, UI_DJI, 0, 36);
+    assert(has_element(&app, 37, "Action 2  0506-B", UI_NONE));
+
+    remote_peer_t rs = {CAMERA_PROTOCOL_DJI_RSDK, {7,6,5,4,3,2}, 1};
+    book = app.book;
+    assert(remote_remember(&book, third) && remote_remember(&book, rs));
+    book.entries[3].alias = 2;
+    rs.address[0]++;
+    assert(remote_remember(&book, rs) && book.count == REMOTE_MAX);
+    remote_app_init(&app, book, write_book, submit, 100);
+    ready.protocol = rs.protocol;
+    remote_camera(&app, job.link, &ready, at(110), 110);
+    remote_action(&app, UI_CAMERAS, 0, 115);
+    remote_action(&app, UI_MANAGE, 3, 120);
+    assert(has_element(&app, 121, NULL, UI_REPAIR));
+    remote_action(&app, UI_REPAIR, 3, 122);
+    assert(job.type == JOB_CLOSE);
+    remote_lost(&app, job.link, 125);
+    assert(job.type == JOB_CONNECT && !job.remembered && remote_same_peer(job.link.peer, book.entries[3].peer));
+    remote_lost(&app, job.link, 130);
+    assert(has_element(&app, 131, "配對未完成，請確認機身", UI_NONE));
+    assert(app.book.last == 4 && app.book.entries[3].alias == 2 && app.book.count == 5);
+    remote_action(&app, UI_RETRY, 0, 140);
+    assert(job.type == JOB_CONNECT && !job.remembered);
+    remote_camera(&app, job.link, &ready, at(150), 150);
+    assert(app.verified && app.book.entries[3].alias == 2 && app.book.last == 3 && app.book.count == 5);
+    remote_lost(&app, job.link, 160);
+    remote_action(&app, UI_RETRY, 0, 170);
+    assert(job.type == JOB_CONNECT && job.remembered);
+}
+
 static void transitions(void)
 {
     remote_app_t app;
@@ -680,6 +753,7 @@ int main(void)
     stuck_close();
     preset_readback();
     key_context();
+    manage_book();
     puts("Remote: key, wake, REC truth, switching, late reports, pairing, storage and settings passed.");
     return 0;
 }

@@ -49,7 +49,7 @@ typedef enum {
     UI_NONE, UI_ADD, UI_PICK, UI_LOCK, UI_SWITCH, UI_RETRY, UI_LEAVE, UI_BACK, UI_CAMERAS,
     UI_UNLOCK, UI_LOCAL, UI_SLEEP, UI_LIGHT, UI_MANAGE, UI_ALIAS, UI_FORGET, UI_REMOVE,
     UI_SETTINGS, UI_INFO, UI_AUTO, UI_NEXT, UI_TEST, UI_POINT, UI_HOME, UI_GROUP, UI_VALUE, UI_RECOVER,
-    UI_RESTART, UI_DJI
+    UI_RESTART, UI_DJI, UI_REPAIR
 } remote_action_t;
 
 typedef struct {
@@ -73,6 +73,7 @@ typedef struct {
     uint32_t touch_ms;
     unsigned next_slot, selected, offset, test_points, test_keys, list_offset;
     bool scanning, verified, locked, save_error, read_only, no_radio;
+    bool pairing, pair_rejected;
     bool restart_requested;
     remote_options_t options;
     unsigned group;

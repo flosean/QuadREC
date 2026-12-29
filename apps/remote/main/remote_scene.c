@@ -28,9 +28,36 @@ static const char *name(const remote_entry_t *e)
     return e->alias ? aliases[e->alias] : model(e->peer);
 }
 
-static void device_id(char *buf, size_t size, remote_peer_t peer)
+/* Keep the four-digit suffix unless two peers share it. Rank ties by the
+ * complete Bluetooth key, never by RSSI or the order in which ads arrived. */
+static void short_id(char code[8], const remote_app_t *a, remote_peer_t peer, bool scan)
 {
-    snprintf(buf, size, "%s  %02X%02X", model(peer), peer.address[4], peer.address[5]);
+    unsigned count = scan ? a->found.count : a->book.count;
+    unsigned rank = 0;
+    bool collision = false;
+    for (unsigned i = 0; i < count; ++i) {
+        remote_peer_t other = scan ? a->found.peers[i] : a->book.entries[i].peer;
+        if (memcmp(other.address + 4, peer.address + 4, 2)) continue;
+        int order = memcmp(other.address, peer.address, 6);
+        if (!order) order = (int)other.type - peer.type;
+        if (!order && !scan) order = (int)other.protocol - (int)peer.protocol;
+        if (!order) continue;
+        collision = true;
+        if (order < 0) ++rank;
+    }
+    snprintf(code, 8, "%02X%02X", peer.address[4], peer.address[5]);
+    if (collision) {
+        code[4] = '-';
+        code[5] = (char)('A' + rank);
+        code[6] = '\0';
+    }
+}
+
+static void device_id(char *buf, size_t size, const remote_app_t *a, remote_peer_t peer)
+{
+    char code[8];
+    short_id(code, a, peer, a->pairing && remote_find(&a->book, peer) == REMOTE_NONE);
+    snprintf(buf, size, "%s  %s", model(peer), code);
 }
 
 static remote_element_t *element(remote_scene_t *s, element_kind_t kind, int x, int y, int w, int h,
@@ -133,7 +160,9 @@ static void finder(remote_scene_t *s, const remote_app_t *a, uint32_t now)
     for (unsigned i = 0; i < a->book.count; ++i)
         if (i != slot && !strcmp(name(&a->book.entries[i]), who)) duplicate = true;
     if (duplicate) {
-        snprintf(buf, sizeof(buf), "%s  %02X%02X", who, link->link.peer.address[4], link->link.peer.address[5]);
+        char code[8];
+        short_id(code, a, link->link.peer, false);
+        snprintf(buf, sizeof(buf), "%s  %s", who, code);
         who = buf;
     }
     text(s, LABEL, 28, 16, 255, 48, WHITE, who);
@@ -234,18 +263,19 @@ static void cameras(remote_scene_t *s, const remote_app_t *a, bool scan)
     if (!count) message(s, scan ? "沒有找到相機" : "還沒有相機", scan ? "請確認藍牙配對已開啟" : "先新增一台相機");
     for (unsigned i = a->offset; i < count && i < a->offset + 2; ++i) {
         int y = 72 + (int)(i - a->offset) * 98;
+        char code[8];
         if (scan) {
-            device_id(buf, sizeof(buf), a->found.peers[i]);
-            if (a->found.dji_candidates && a->found.peers[i].protocol == CAMERA_PROTOCOL_DJI_ACTION2) {
-                const uint8_t *addr = a->found.peers[i].address;
-                snprintf(buf, sizeof(buf), "DJI   %02X:%02X:%02X:%02X:%02X:%02X",
-                         addr[0], addr[1], addr[2], addr[3], addr[4], addr[5]);
-            }
+            remote_peer_t peer = a->found.peers[i];
+            short_id(code, a, peer, true);
+            const char *label = a->found.dji_candidates && peer.protocol == CAMERA_PROTOCOL_DJI_ACTION2 ?
+                                "DJI" : model(peer);
+            snprintf(buf, sizeof(buf), "%s  %s", label, code);
             tile(s, 24, y, 432, 86, TILE, WHITE, buf, UI_PICK, i);
         } else {
             const remote_entry_t *entry = &a->book.entries[i];
             bool active = a->verified && remote_same_peer(a->session.link.peer, entry->peer);
-            snprintf(buf, sizeof(buf), "%s  %02X%02X", name(entry), entry->peer.address[4], entry->peer.address[5]);
+            short_id(code, a, entry->peer, false);
+            snprintf(buf, sizeof(buf), "%s  %s", name(entry), code);
             tile(s, 24, y, 314, 86, active ? GREEN : TILE, active ? MINT : WHITE, buf, UI_SWITCH, i);
             tile(s, 350, y, 106, 86, TILE, DIM, "管理", UI_MANAGE, i);
         }
@@ -294,8 +324,9 @@ void remote_scene(remote_scene_t *s, const remote_app_t *a, uint32_t now, int po
         }
         break;
     case PAGE_DJI: {
-        const uint8_t *id = a->found.peers[a->selected].address;
-        snprintf(buf, sizeof(buf), "DJI  %02X%02X    選擇機型", id[4], id[5]);
+        char code[8];
+        short_id(code, a, a->found.peers[a->selected], true);
+        snprintf(buf, sizeof(buf), "DJI  %s    選擇機型", code);
         heading(s, buf);
         tile(s, 24, 88, 432, 100, TILE, WHITE, "Action 2", UI_DJI, 0);
         tile(s, 24, 200, 432, 100, TILE, WHITE, "Osmo Action  /  360", UI_DJI, 1);
@@ -305,7 +336,7 @@ void remote_scene(remote_scene_t *s, const remote_app_t *a, uint32_t now, int po
     }
     case PAGE_PAIR:
         heading(s, "正在連線");
-        device_id(buf, sizeof(buf), a->session.link.peer);
+        device_id(buf, sizeof(buf), a, a->session.link.peer);
         message(s, buf, "首次配對請在相機上確認");
         if (a->session.link.peer.protocol == CAMERA_PROTOCOL_DJI_ACTION2) line(s, 240, MINT, "配對碼   5160");
         else if (a->session.state.pairing_code) {
@@ -328,10 +359,15 @@ void remote_scene(remote_scene_t *s, const remote_app_t *a, uint32_t now, int po
         break;
     case PAGE_OFFLINE:
         heading(s, "未連線");
-        device_id(buf, sizeof(buf), a->session.link.peer);
-        message(s, buf, a->session.uncertain ? "錄影結果未知，請確認機身" : "請確認相機已開機");
+        device_id(buf, sizeof(buf), a, a->session.link.peer);
+        message(s, buf, a->session.uncertain ? "錄影結果未知，請確認機身" :
+                a->pair_rejected ? "相機已拒絕配對" :
+                a->pairing ? "配對未完成，請確認機身" : "請確認相機已開機");
         if (!a->locked) {
-            tile(s, 24, 268, 432, 86, GREEN, MINT, "重新連線", UI_RETRY, 0);
+            bool repair = a->pair_rejected && !a->session.uncertain && slot != REMOTE_NONE &&
+                          a->session.link.peer.protocol == CAMERA_PROTOCOL_DJI_RSDK;
+            tile(s, 24, 268, 432, 86, GREEN, MINT, repair || a->pairing ? "重新配對" : "重新連線",
+                 repair ? UI_REPAIR : UI_RETRY, repair ? slot : 0);
             tile(s, 24, 366, 432, 84, TILE, a->session.uncertain ? AMBER : WHITE,
                  a->session.uncertain ? "仍要離開這台相機" : "選擇相機", UI_LEAVE, 0);
         }
@@ -350,17 +386,20 @@ void remote_scene(remote_scene_t *s, const remote_app_t *a, uint32_t now, int po
         back(s);
         break;
     case PAGE_MANAGE:
-        device_id(buf, sizeof(buf), a->book.entries[a->selected].peer);
+        device_id(buf, sizeof(buf), a, a->book.entries[a->selected].peer);
         heading(s, buf);
         row(s, 0, "連接相機", UI_SWITCH, a->selected);
         snprintf(buf, sizeof(buf), "機位     %s", name(&a->book.entries[a->selected]));
         row(s, 1, buf, UI_ALIAS, 0);
-        row(s, 2, "移除相機", UI_FORGET, 0);
+        if (a->book.entries[a->selected].peer.protocol == CAMERA_PROTOCOL_DJI_RSDK) {
+            tile(s, 24, 268, 210, 86, TILE, WHITE, "重新配對", UI_REPAIR, a->selected);
+            tile(s, 246, 268, 210, 86, TILE, WHITE, "移除相機", UI_FORGET, 0);
+        } else row(s, 2, "移除相機", UI_FORGET, 0);
         back(s);
         break;
     case PAGE_FORGET:
         heading(s, "移除相機");
-        device_id(buf, sizeof(buf), a->book.entries[a->selected].peer);
+        device_id(buf, sizeof(buf), a, a->book.entries[a->selected].peer);
         message(s, buf, "只從遙控器的名單移除");
         tile(s, 24, 268, 432, 86, TILE, RED, "長按確認移除", UI_REMOVE, 0);
         back(s);
@@ -401,7 +440,7 @@ void remote_scene(remote_scene_t *s, const remote_app_t *a, uint32_t now, int po
         break;
     }
     case PAGE_INFO: {
-        device_id(buf, sizeof(buf), a->session.link.peer);
+        device_id(buf, sizeof(buf), a, a->session.link.peer);
         heading(s, buf);
         const camera_snapshot_t *v = &a->session.state.snapshot;
         bool valid = now - a->session.report_ms < 5000;

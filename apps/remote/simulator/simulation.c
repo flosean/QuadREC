@@ -450,5 +450,24 @@ int sim_check(void)
     press();
     advance(1900);
     CHECK(!device[0].recording && !device[0].saving);
+    sim_event('N');
+    advance(200);
+    tap(210, 310);
+    advance(1100);
+    tap(330, 310);
+    tap(220, 112);
+    CHECK(app.page == PAGE_DJI && app.selected == 2);
+    tap(210, 248);
+    advance(1200);
+    CHECK(app.verified && camera == 2 && app.book.count == 1);
+    tap(98, 405);
+    tap(399, 112);
+    CHECK(app.page == PAGE_MANAGE && sim_capture("manage.bmp"));
+    tap(110, 210);
+    tap(110, 310);
+    advance(510);
+    CHECK(app.page == PAGE_PAIR && app.session.state.pairing_code == 7305 && app.book.entries[0].alias == 1);
+    advance(1100);
+    CHECK(app.verified && camera == 2 && app.book.entries[0].alias == 1 && app.book.count == 1);
     return 0;
 }

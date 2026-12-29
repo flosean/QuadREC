@@ -26,7 +26,7 @@ typedef struct {
     event_kind_t kind;
     remote_link_t link;
     uint32_t ms, scan_id, sequence;
-    bool ok, requested;
+    bool ok, requested, pair_rejected;
     union {
         remote_scan_t scan;
         camera_controller_state_t camera;
@@ -37,6 +37,7 @@ typedef struct {
 static QueueHandle_t jobs, events;
 static atomic_bool available, overflow, gopro_ready;
 static atomic_bool rs_ready, rs_waiting;
+static bool rs_rejected;
 /* Written by the worker only between BLE sessions. It stays immutable until
  * DISCONNECT, the last callback and the keepalive worker have all drained. */
 static remote_link_t active;
@@ -119,8 +120,10 @@ static bool begin_rs(bool remembered)
         if (xQueueSend(events, &e, 0) != pdPASS) return false;
     }
     rs_waiting = true;
-    bool ok = !ble_selected_cancelled() &&
-              dji_rs_sdk_connect(code, remembered) == DJI_RSDK_CONNECT_READY;
+    dji_rs_sdk_connect_result_t result = ble_selected_cancelled()
+        ? DJI_RSDK_CONNECT_FAILED : dji_rs_sdk_connect(code, remembered);
+    rs_rejected = result == DJI_RSDK_CONNECT_REJECTED;
+    bool ok = result == DJI_RSDK_CONNECT_READY;
     rs_waiting = false;
     /* Never admit status received before approval, version check and
      * subscription have succeeded. A new periodic push must follow. */
@@ -248,7 +251,7 @@ static void close_camera(bool requested)
         dji_action2_reset();
     }
     picker_link_end();
-    event_t evt = {.kind = CLOSED, .link = active, .requested = requested,
+    event_t evt = {.kind = CLOSED, .link = active, .requested = requested, .pair_rejected = rs_rejected,
                    .ok = !atomic_exchange(&overflow, false)};
     active = (remote_link_t){0};
     xQueueSend(events, &evt, portMAX_DELAY);
@@ -267,6 +270,7 @@ static void open_camera(remote_link_t link, bool remembered)
         return;
     }
     active = link;
+    rs_rejected = false;
     consumed = 0;
     dji_action2_reset();
     ble_select_nano(nano());
@@ -401,6 +405,8 @@ void remote_ble_poll(remote_app_t *app)
             remote_accepted(app, event.ticket, event.ok, event.ms);
             break;
         case CLOSED:
+            if (remote_same_link(app->session.link, event.link) && app->session.connected)
+                app->pair_rejected = event.pair_rejected;
             /* A poll can fail before the worker reads JOB_CLOSE while the UI
              * is already draining. Do not mistake that drop for a handover. */
             if (remote_same_link(app->session.link, event.link) &&
