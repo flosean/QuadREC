@@ -3,7 +3,7 @@ const encoder = new TextEncoder();
 const decoder = new TextDecoder('utf-8', { fatal: true });
 export const CMD = Object.freeze({ HELLO: 1, INFO: 2, CAMERA: 3, PAIR: 4, BEGIN: 5, DATA: 6, END: 7, ABORT: 8, REBOOT: 9, EXIT: 10, SETTINGS: 11, TELEMETRY: 12, OSD_LAYOUT: 13, SET_OSD_LAYOUT: 14, WIFI_INFO: 15, WIFI_ENTER: 16, RUN: 17, RESET: 18,
   SCAN: 19, NEARBY: 20, CHOOSE: 21, CANCEL_SCAN: 22, DJI_WAKE: 23, DIAGNOSTICS: 24, UART_DIRECTION: 25,
-  OTA_BAUD: 26, OTA_PROBE: 27, Z_BEGIN: 28, Z_DATA: 29, Z_LAST: 30 });
+  OTA_BAUD: 26, OTA_PROBE: 27, Z_BEGIN: 28, Z_DATA: 29, Z_LAST: 30, TEST_RECORDING: 31 });
 const NORMAL_BAUD = 115200, OTA_BAUD = 921600, BLOCK_SIZE = 16384;
 export const BOARDS = Object.freeze({ rotorrec_esp32c3: 5, rotorrec_c3_mini_r1: 5, rotorrec_c3_mini_r4: 5, rotorrec_esp32c6: 13 });
 export const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));

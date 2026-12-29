@@ -62,7 +62,7 @@ python tools/rotorrec_manager.py --port COM7 --direct pair --address AA:BB:CC:DD
 
 ## Update packages
 
-Download the [v1.5.6 update ZIP for your board](build-and-flash.md#release-packages). Keep the ZIP intact and select it in the manager. The full USB installation package cannot be used for this step.
+Download the [v2.0.0 update ZIP for your board](build-and-flash.md#release-packages). Keep the ZIP intact and select it in the manager. The full USB installation package cannot be used for this step.
 
 If you built the firmware locally, use `pack` to create an update ZIP. The second command sends it through the FC on COM7, UART2. Substitute your port and UART or use `--direct` if the FC is already in passthrough.
 
@@ -98,7 +98,7 @@ Wire layout, little endian: `RREC` magic (4), version `1` (1), command (1), nonz
 
 BEGIN is `<size:u32, layout:u32, board:char[32], version:char[32], sha256:byte[32]>`. DATA is `<offset:u32, bytes>`, maximum 1024 data bytes. Strings are NUL-padded. Camera IDs are 1=R SDK, 2=Action 2, 3=GoPro and 4=Osmo Nano. The first DATA chunk must contain the full image/app descriptor (at least 288 bytes). Bootloader and partition-table changes require USB installation and a new layout version.
 
-| Command | Operation in v1.5.6 |
+| Command | Operation |
 | --- | --- |
 | 12 | Read telemetry JSON. Unavailable values are `null`. |
 | 13, 14 | Read active and saved OSD templates (257 bytes each), or save one template block. |
@@ -111,6 +111,9 @@ BEGIN is `<size:u32, layout:u32, board:char[32], version:char[32], sha256:byte[3
 | 27 OTA_PROBE | Read the module UART speed before starting a transfer. |
 | 28 Z_BEGIN | Begin a compressed update using the original 104-byte image header. |
 | 29 Z_DATA, 30 Z_LAST | Send an absolute compressed offset followed by a chunk. Use Z_LAST for the last chunk of each zlib block. |
+| 31 TEST_RECORDING | USB only, added in 2.0.0. Send a single target byte (1 start, 0 stop). A successful reply acknowledges the request. Poll INFO for camera confirmation. |
+
+If INFO omits `rec_test`, the firmware lacks this command. A value of 1 means the camera can accept a shutter request at the time of the reading. Wait for valid, settled recording status and check the requested target differs from the current state. The module rechecks the request. Test clips bypass flight automation. Disconnecting never sends a stop.
 
 The module reports optional `wake_broadcasts`, `wake_result` and `status_recovery` to diagnostics. These observations cover the current normal boot. The CLI command `python tools/rotorrec_manager.py --port COM7 uart-direction auto` restores automatic pin selection at the next startup. Replace COM7 with your port. The separate `--uart` option selects the FC port.
 

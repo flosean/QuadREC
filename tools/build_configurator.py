@@ -46,7 +46,11 @@ def main():
         "Chrome or Edge. Keep both HTML files together. No server or installation is required. "
         "This ZIP is a desktop tool and cannot be flashed to a module.\n\n"
         "Remove the propellers and keep the flight controller disarmed. Use its USB port. "
-        "After passthrough, disconnect all power, including USB, before restarting the flight controller.\n"
+        "After passthrough, disconnect all power, including USB, before restarting the flight controller.\n\n"
+        "For a direct USB–TTL connection, disconnect the FC and flight battery. "
+        "Open Device and turn on Expert mode at the bottom left. Follow the wiring table and "
+        "start the board with BOOT released. Use Tools for a matching update ZIP. "
+        "For a blank board, use https://flosean.github.io/QuadREC/install.html?transport=ttl\n"
     )
     archive = OUTPUT / "QuadREC-Configurator.zip"
     with ZipFile(archive, "w", compression=ZIP_DEFLATED) as package:

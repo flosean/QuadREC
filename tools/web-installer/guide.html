@@ -5,10 +5,11 @@
     <div class="notice warning"><strong>Before connecting</strong><br>Remove the propellers, disarm the FC and wait for the camera to finish saving.</div>
     <ol>
       <li><strong>Set up Betaflight.</strong> Enable MSP at 115200 on the wired UART. Assign a two-position switch to USER1 and place Custom Messages 1 and 2 in the OSD. Save and close Betaflight Configurator.</li>
-      <li><strong>Connect the FC by USB.</strong> Check that QuadREC has power. On <a href="./">Device</a>, enter the UART number, choose <strong>Select port and connect</strong> and select the FC port.</li>
+      <li><strong>Connect the FC by USB.</strong> Check that QuadREC has power. On <a href="./">Device</a>, choose the UART wired to QuadREC. Click <strong>Select FC USB port</strong> and choose the flight controller.</li>
       <li><strong>Choose the camera.</strong> Open <strong>Device → Settings</strong>. If you change the protocol, select <strong>Save camera and restart</strong>. A saved camera reconnects automatically.</li>
       <li><strong>Pair a new camera.</strong> Put it in pairing mode. Select <strong>Find cameras</strong>, check the Bluetooth address, choose <strong>Pair selected camera</strong> and approve any prompt on the camera.</li>
-      <li><strong>Test a clip.</strong> Select <strong>Disconnect</strong>. Remove all FC power, including USB. Restart with the switch low and camera in video mode. Wait for <code>CAM STANDBY</code>, switch on and confirm <code>CAM REC</code>. Switch off, wait for saving and play the clip back.</li>
+      <li><strong>Test the camera.</strong> On supported firmware, open <strong>Recording</strong> and click <strong>Start recording</strong>. Wait for the camera to confirm, click <strong>Stop recording</strong> and let the camera finish saving.</li>
+      <li><strong>Test the radio switch.</strong> Select <strong>Disconnect</strong>. Remove all FC power, including USB. Restart with the switch low and camera in video mode. Wait for <code>CAM STANDBY</code>, switch on and confirm <code>CAM REC</code>. Switch off, wait for saving and play the clip back.</li>
     </ol>
   </section>
   <section class="card">
@@ -17,9 +18,13 @@
       <p>Set the trigger in <strong>Recording</strong>. Choose line count and text in <strong>OSD</strong>. Save each page separately.</p>
       <p>To find the AUX channel or position the messages, disconnect and power-cycle the FC, then open <a href="bf-setup.html">Betaflight AUX and OSD setup</a>. Check the result in your goggles.</p>
     </details>
+    <details><summary>Expert mode · Direct USB–TTL connection</summary>
+      <p>Disconnect the FC and flight battery. Open <a href="./?transport=ttl">Expert mode</a> and follow the 3.3 V adapter wiring for your board. Start with BOOT released and select <strong>Connect to board</strong> for settings and firmware updates at 115200 baud.</p>
+      <p>For first installation or recovery, select <a href="install.html?transport=ttl">Flash blank board</a>. Check the printed model and follow the download wiring and BOOT instructions. After verification, power off and switch back to the setup pins.</p>
+    </details>
     <details><summary>Firmware updates and Mini R5</summary>
       <p>Save any drafts. Connect through FC USB, open <strong>Tools → Update QuadREC firmware</strong> and verify the board. Keep power connected until restart verification finishes, then power-cycle the FC.</p>
-      <p><strong>Mini R5</strong> uses the Mini R4 ID and supports updates only. Never select the C3-Zero installer. For the matching build, choose <strong>Reinstall v1.5.6</strong>. Both LEDs steady indicate Link Pause.</p>
+      <p><strong>Mini R5</strong> uses the Mini R4 ID. For first installation, select Mini R5 in Expert mode. Never select the C3-Zero installer. Both LEDs steady indicate Link Pause.</p>
       <p>Leave MSP at 115200. The configurator negotiates up to 921600 baud. For connection problems, select <strong>Use standard USB updates</strong> under <strong>Wiring and reconnection help</strong> before connecting.</p>
     </details>
     <details><summary>Wi-Fi on a phone</summary>

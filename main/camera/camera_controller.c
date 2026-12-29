@@ -161,9 +161,9 @@ static void set_recording_task(void *argument)
     vTaskDelete(NULL);
 }
 
-static esp_err_t dispatch_recording(bool recording)
+static esp_err_t dispatch_recording(bool recording, bool setup)
 {
-    if (!s_initialized || management_active()) return ESP_ERR_INVALID_STATE;
+    if (!s_initialized || management_active() != setup) return ESP_ERR_INVALID_STATE;
     if (s_selected == CAMERA_PROTOCOL_GOPRO) return gopro_request_recording(recording);
     if (s_selected == CAMERA_PROTOCOL_DJI_NANO) return dji_nano_request_recording(recording);
     camera_controller_state_t state;
@@ -177,31 +177,44 @@ static esp_err_t dispatch_recording(bool recording)
     return ESP_OK;
 }
 
-static esp_err_t recording_request(bool recording, bool manual, uint32_t sequence)
+typedef enum { RECORD_BUTTON, RECORD_FLIGHT, RECORD_SETUP } record_source_t;
+
+static esp_err_t recording_request(bool recording, record_source_t source, uint32_t sequence)
 {
     if (atomic_flag_test_and_set(&s_request_lock)) return ESP_ERR_INVALID_STATE;
-    if (!manual && sequence != s_manual_sequence) {
+    bool setup = source == RECORD_SETUP;
+    if (management_active() != setup || (source == RECORD_FLIGHT && sequence != s_manual_sequence)) {
         atomic_flag_clear(&s_request_lock);
         return ESP_ERR_INVALID_STATE;
     }
     camera_controller_state_t before;
     camera_controller_get_state(&before);
+    /* A stale page must never toggle a clip or overwrite pending feedback. */
+    if (setup && (recording == before.recording || !camera_can_set_recording(&before, recording) ||
+                  before.record_result == CAMERA_RECORD_STARTING || before.record_result == CAMERA_RECORD_STOPPING ||
+                  before.record_result == CAMERA_RECORD_UNKNOWN)) {
+        atomic_flag_clear(&s_request_lock);
+        return ESP_ERR_INVALID_STATE;
+    }
     esp_err_t result = ESP_ERR_INVALID_STATE;
-    if (s_initialized && !management_active() && camera_can_set_recording(&before, recording)) {
+    if (setup && !recording) {
+        /* A bench STOP has no flight retry policy or persistent countdown. */
+        result = dispatch_recording(false, true);
+    } else if (s_initialized && camera_can_set_recording(&before, recording)) {
         bool old_pending = false;
         uint8_t old_remaining = 0;
         esp_err_t loaded = management_stop_load(&old_pending, &old_remaining);
         /* Replace durable intent before START so a reset cannot resurrect an old
          * STOP against a new clip. A failed save must never block an actual STOP. */
         esp_err_t saved = management_stop_save(!recording, 0);
-        result = recording && saved != ESP_OK ? saved : dispatch_recording(recording);
+        result = recording && saved != ESP_OK ? saved : dispatch_recording(recording, setup);
         if (result != ESP_OK && loaded == ESP_OK) (void)management_stop_save(old_pending, old_remaining);
     }
     portENTER_CRITICAL(&s_feedback_mux);
     recording_feedback_request(&s_record_feedback, (uint32_t)(esp_timer_get_time() / 1000),
                                recording, result == ESP_OK);
     ++s_feedback_generation;
-    if (manual && result == ESP_OK) {
+    if (source == RECORD_BUTTON && result == ESP_OK) {
         ++s_manual_sequence;
         s_manual_target = recording;
         s_manual_pairing = false;
@@ -220,9 +233,10 @@ esp_err_t camera_controller_request_hilight(void)
     return gopro_request_hilight();
 }
 
-esp_err_t camera_controller_request_recording(bool recording) { return recording_request(recording, true, 0); }
+esp_err_t camera_controller_request_recording(bool recording) { return recording_request(recording, RECORD_BUTTON, 0); }
+esp_err_t camera_controller_test_recording(bool recording) { return recording_request(recording, RECORD_SETUP, 0); }
 esp_err_t camera_controller_automate_recording(bool recording, uint32_t sequence)
-{ return recording_request(recording, false, sequence); }
+{ return recording_request(recording, RECORD_FLIGHT, sequence); }
 esp_err_t camera_controller_persist_stop(bool pending, uint8_t remaining, uint32_t sequence)
 {
     if (atomic_flag_test_and_set(&s_request_lock)) return ESP_ERR_INVALID_STATE;

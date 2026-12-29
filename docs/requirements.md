@@ -1,4 +1,4 @@
-# QuadREC Flight 1.5.6 requirements
+# QuadREC Flight 2.0.0 requirements
 
 Flight controls one camera over Bluetooth and reports the camera’s state to Betaflight. The [handheld Remote](remote.md) has its own controls, storage and firmware.
 

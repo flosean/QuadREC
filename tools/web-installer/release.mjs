@@ -9,9 +9,9 @@ export const boards = [
 ];
 
 // USB chip and capacity cannot distinguish a Mini R5 from a C3-Zero.
-// Only the management protocol can select this OTA package.
+// Require a protocol identity or explicit selection in the TTL installer.
 export const updateBoards = [...boards,
-  { id: 'rotorrec_c3_mini_r4', key: 'r5', capacity: 0x1f0000, name: 'QuadREC Mini R5 (R4 ID)' },
+  { ...boards[0], id: 'rotorrec_c3_mini_r4', key: 'r5', name: 'QuadREC Mini R5 (R4 ID)' },
 ];
 
 const stable = /^(0|[1-9]\d{0,5})\.(0|[1-9]\d{0,5})\.(0|[1-9]\d{0,5})$/;

@@ -10,7 +10,7 @@ import { Client } from '../tools/web-configurator/protocol.mjs';
 function mockLoader(board) {
   return {
     chip: { CHIP_NAME: board.chip, IMAGE_CHIP_ID: board.chipId },
-    async detectChip() {},
+    async detectChip(mode) { this.mode = mode; },
     async getSecurityInfo() {
       return { chipId: board.chipId, flashCryptCnt: 0,
         parsedFlags: { SECURE_BOOT_EN: false, SECURE_DOWNLOAD_ENABLE: false } };
@@ -47,8 +47,28 @@ test('unsupported chips, protected chips and wrong flash sizes cannot reach a wr
     { getSecurityInfo: async () => ({ flashCryptCnt: 0, chipId: 5, parsedFlags: { SECURE_BOOT_EN: true } }) }]) {
     const loader = Object.assign(mockLoader(boards[0]), change);
     await assert.rejects(detectBoard(loader));
+    await assert.rejects(detectBoard(loader, 'r5'));
     assert.deepEqual(loader.writes, []);
   }
+});
+
+test('TTL requires an explicit compatible board, manual boot and matching capacity', async () => {
+  const c3 = mockLoader(boards[0]);
+  for (const invalid of ['', 'auto', 'r4', 'remote']) await assert.rejects(detectBoard(c3, invalid), /Select/);
+  assert.equal(c3.mode, undefined);
+  await assert.rejects(detectBoard(c3, 'c6'), /Chip/);
+  const c6 = mockLoader(boards[1]);
+  await assert.rejects(detectBoard(c6, 'r5'), /Chip/);
+  c6.detectFlashSize = async () => '4MB';
+  await assert.rejects(detectBoard(c6, 'c6'), /capacity/);
+  for (const board of updateBoards) {
+    const loader = mockLoader(board);
+    assert.equal(await detectBoard(loader, board.key), board);
+    assert.equal(loader.mode, 'no_reset');
+    assert.deepEqual(loader.writes, []);
+  }
+  assert.equal(await detectBoard(c3), boards[0]);
+  assert.equal(c3.mode, 'default_reset');
 });
 
 test('reject changed device state before the automatic update begins', async () => {
@@ -76,10 +96,17 @@ test('R5 OTA uses the Mini R4 protocol identity and stays outside USB detection'
   });
   const release = await latestRelease();
   if (compareVersion(release.version, '1.5.6') < 0) return;
-  assert.deepEqual(Object.keys(release.boards[r5.id]).sort(), ['elf_sha256','update.zip']);
+  assert.deepEqual(Object.keys(release.boards[r5.id]).sort(), Object.keys(release.boards[boards[0].id]).sort());
   const pkg = await getUpdate(release, r5);
   assert.equal(pkg.metadata.board, r5.id);
   assert.equal(pkg.metadata.elf_sha256, release.boards[r5.id].elf_sha256);
+  const loader = mockLoader(r5);
+  const files = await prepareInstall(await detectBoard(loader, 'r5'), release);
+  await assert.rejects(writeInstall(loader, boards[0], files, () => {}), /mismatch/);
+  assert.deepEqual(loader.writes, []);
+  await writeInstall(loader, r5, files, () => {});
+  assert.deepEqual(loader.writes.map(f => f.address), [0, 0x8000, 0xf000, 0x20000]);
+  assert.deepEqual(loader.writes.at(-1).data, pkg.image);
   const other = structuredClone(release);
   other.boards[r5.id].elf_sha256 = '0'.repeat(64);
   await assert.rejects(getUpdate(other, r5), /Unexpected firmware version/);

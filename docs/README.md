@@ -1,6 +1,6 @@
 # QuadREC documentation
 
-## Flight 1.5.6
+## Flight 2.0.0
 
 | Task | Guide |
 | --- | --- |

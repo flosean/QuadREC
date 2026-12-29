@@ -1,6 +1,7 @@
 <main id="main" tabindex="-1">
   <section class="card">
-    <h1>Install QuadREC</h1>
+    <h1 id="install-title">Install QuadREC</h1>
+    <div id="native-setup">
     <p>First installation or recovery for <strong>Waveshare C3-Zero and C6-LCD only</strong>. For updates, including Mini R5, <a href="./">connect via flight controller USB</a>.</p>
     <div class="route wired">
           <span><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M2 4h20v13H2zM12 17v3m-5 1h10"/></svg>Computer</span>
@@ -8,6 +9,25 @@
           <span><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M5 5h14v14H5z M9 9h6v6H9z M9 2v3m6-3v3M9 19v3m6-3v3M2 9h3m-3 6h3m14-6h3m-3 6h3"/></svg>ESP32 USB</span>
         </div>
     <div class="notice warning"><strong>Use the ESP32 USB port.</strong> Remove the propellers, disconnect the flight battery and stop recording. Close other serial tools. Never select the flight controller.</div>
+    <p>Using a USB–TTL adapter? <a href="install.html?transport=ttl">Open Expert mode →</a></p>
+    </div>
+    <div id="ttl-setup" hidden>
+      <p>First installation or recovery only. For settings and updates, <a href="./?transport=ttl">connect to a running board</a>.</p>
+      <label>Board model
+        <select id="ttl-model" autocomplete="off" required>
+          <option value="" disabled selected>Select the model printed on your board</option>
+        </select>
+      </label>
+      <p class="hint">Mini R5 and C3-Zero share a chip and flash size. Check the physical board label.</p>
+      <div id="ttl-instructions" hidden>
+        <div class="notice warning">Disconnect the flight controller and flight battery. Wire with power off. Use 3.3 V logic, common ground and a separate regulated board supply. Leave adapter VCC, DTR and RTS disconnected.</div>
+        <ol>
+          <li id="rom-pins"></li>
+          <li>Hold BOOT, power on or tap RESET, then release BOOT.</li>
+          <li>Select the USB–TTL adapter port. Close other serial tools first.</li>
+        </ol>
+      </div>
+    </div>
     <div id="detect-row" class="actions"><button class="primary" id="detect" disabled>Detect ESP32</button></div>
     <div id="detected" hidden>
       <div class="stats">
@@ -15,7 +35,7 @@
         <div><small>Flash</small><strong id="size"></strong></div>
         <div><small>Stable release</small><strong id="target"></strong></div>
       </div>
-      <p>USB identifies the chip and flash size. Check the board label before continuing. Installation replaces the firmware and partition table. Back up any settings you need.</p>
+      <p>Only the chip and flash size were detected. Check the board label before continuing. Installation replaces the firmware and partition table. Back up any settings you need.</p>
       <label class="check"><input id="confirm" type="checkbox" autocomplete="off"><span>I confirm this is a <strong id="model"></strong> and agree to replace its firmware.</span></label>
       <div class="actions"><button class="primary" id="install" disabled>Install firmware</button><button id="cancel-install">Cancel</button></div>
     </div>
@@ -23,7 +43,7 @@
     <p id="status" role="status">Use desktop Chrome or Edge with Web Serial enabled.</p>
     <a href="./" class="next" id="finish" hidden>Set up via flight controller USB →</a>
     <details><summary>Board not detected?</summary>
-      <p>Use a USB data cable. Hold BOOT, press and release RESET, then release BOOT. Choose Detect ESP32 again. If the port changes, select the new ESP32 port.</p>
+      <p id="detect-help">Use a USB data cable. Hold BOOT, press and release RESET, then release BOOT. Choose Detect ESP32 again. If the port changes, select the new ESP32 port.</p>
     </details>
   </section>
   <footer><a href="guide.html">User guide</a><a href="web-installer/licenses.txt">Software licenses</a></footer>

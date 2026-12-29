@@ -4,7 +4,13 @@ Use the [browser tests](../tools/web-configurator/README.md#run-the-software-tes
 
 | Action | Expected result |
 | --- | --- |
-| Enter a UART number, then connect | The selected FC port is checked before passthrough. An invalid selection leaves the field editable. |
+| Enable MSP on two UARTs and choose the one wired to QuadREC | A blank selection cannot open the USB picker. Only the selected UART is checked for 115200 before passthrough. |
+| Turn on Expert mode with the FC disconnected and QuadREC running | UART1–10 disappear. The adapter opens at 115200 without CLI commands. Verify a saved setting and a matching update after restart. |
+| Choose Flash blank board and select the printed model | Download pins match the model. A wrong chip or flash size blocks installation. Cancel releases the adapter without writing flash. |
+| Install on each spare board and restart on the setup pins | Confirm four verified writes, then check the reported model and version through the direct connection. Test C3-Zero and Mini R5 separately. |
+| Change the USER assignment, then start and stop a test clip over USB | Each action waits for confirmation. The camera saves one playable clip. The draft survives and no restart occurs. |
+| Choose Undo changes in Recording | The saved USER assignment returns. The OSD draft stays intact. |
+| Open Recording over Wi-Fi or with older firmware | The test button is disabled with an explanation. |
 | Edit settings, change pages and refresh status | Unsaved drafts survive. Saving one section leaves unrelated drafts alone. |
 | Change the camera protocol | Only applicable controls appear after restart. Link Pause explains why pairing is blocked. |
 | Pick one of two cameras, then cancel or deny pairing | The saved camera remains selected. A failed save is reported. Verify the target again after a cold boot. |

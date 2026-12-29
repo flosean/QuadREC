@@ -1,4 +1,4 @@
-import { Client, CMD, decodeSettings, decodeControl, savedSettings, savedControl, hasWakePeer, supportsDirection,
+import { Client, CMD, DeviceError, TimeoutError, decodeSettings, decodeControl, savedSettings, savedControl, hasWakePeer, supportsDirection,
   enterPassthrough, loadPackage, sleep, updateProblem } from './protocol.mjs';
 import { modes, pairingBlock, sampleLayout, settingsPolicy, osdFields, supportsField, controlHistory } from './setup.mjs';
 import { SerialTransport } from './serial.mjs';
@@ -14,6 +14,8 @@ let lastActivity = Date.now(), updating = false;
 let firmwarePanel;
 const wifiPage = location.hostname === '192.168.4.1' || new URLSearchParams(location.search).get('transport') === 'wifi';
 const supported = wifiPage || (window.isSecureContext && 'serial' in navigator);
+const viaTTL = () => !wifiPage && $('expert').checked;
+for (let n = 1; n <= 10; n++) $('uart').add(new Option('UART' + n, String(n)));
 
 // Keep the controls mounted so navigation never discards an unsaved draft.
 function showPage() {
@@ -127,7 +129,7 @@ const boards = {
   rotorrec_esp32c3: ['ESP32-C3-Zero', 0, 1],
   rotorrec_esp32c6: ['ESP32-C6-LCD-1.47', 18, 19],
   rotorrec_c3_mini_r1: ['C3 Mini R1', 21, 20],
-  rotorrec_c3_mini_r4: ['C3 Mini R4', 21, 20],
+  rotorrec_c3_mini_r4: ['Mini R5 (R4 ID)', 21, 20],
 };
 const cameraNames = ['', 'DJI R SDK', 'DJI Action 2', 'GoPro', 'DJI Osmo Nano'];
 const cameraNotes = ['', 'Action 4, Action 5 Pro, Action 6 and Osmo 360.', 'Wake Action 2 manually.',
@@ -173,7 +175,7 @@ function overview(value) {
   $('trigger-info').textContent = ['Recording switch', 'Automatic', 'Button', 'Combi', 'Radio control off'][mode];
   $('line-count').textContent = settings ? settings.osd_lines + ' lines' : 'Unknown';
   $('board').textContent = boards[value.board][0];
-  $('port-name').textContent = wifi ? 'UART paused' :
+  $('port-name').textContent = wifi ? 'UART paused' : viaTTL() ? 'USB–TTL · 115200 baud' :
     ($('direct').checked || !$('uart').value ? 'Passthrough' : 'UART ' + $('uart').value) + ' · 115200 baud';
   $('camera-name').textContent = wifi ? 'Wi-Fi setup' : cameraNames[value.camera] || 'Camera';
   $('camera-protocol').textContent = wifi ? 'Camera and FC paused' : value.camera === 3 ? 'Open GoPro · Bluetooth LE' : 'Bluetooth LE';
@@ -202,12 +204,53 @@ function overview(value) {
 }
 
 const directions = ['Auto', 'Standard', 'Reversed'];
+function renderRecordingTest() {
+  const button = $('test-recording');
+  $('test-panel').hidden = !current;
+  if (!current) { button.disabled = true; return; }
+  const c = current, recording = c.recording === 1;
+  const starting = c.record_result === 1 || c.telemetry?.starting;
+  const stopping = c.record_result === 2;
+  const waiting = starting || stopping || c.command_pending;
+  const known = c.phase === 7 && c.recording_valid && [0, 1].includes(c.recording) && c.record_result !== 5;
+  const wifi = wifiPage || c.wifi_active;
+  const state = wifi ? 'Bluetooth paused' : c.link_paused ? 'Link paused' :
+    c.phase !== 7 ? $('phase').textContent : c.saving ? 'Saving clip…' : !known ? 'Status unavailable' :
+    starting ? 'Starting…' : stopping ? 'Stopping…' : recording ? 'Recording' : 'Standby';
+  const block = wifi ? 'Exit Wi-Fi and connect via FC USB to test recording.' :
+    c.rec_test === undefined ? 'This firmware does not support recording tests.' :
+    c.reset_pending || c.updating ? 'Finish the reset or update first.' :
+    c.link_paused || c.phase === 13 || (!recording && c.saved_settings_raw !== undefined && savedSettings(c).link_paused) ?
+      'Turn off Link Pause below, then save and restart.' :
+    c.phase !== 7 ? 'Wake the camera or pair it on Device.' :
+    c.saving ? 'Wait for the camera to finish saving.' :
+    !known ? 'Check the camera. Waiting for a confirmed recording status.' :
+    waiting ? 'Waiting for the camera to confirm.' :
+    !recording && policy().changed ? 'Save or undo the camera selection on Device first.' :
+    !recording && c.storage_error ? 'Check module storage before starting a clip.' :
+    c.rec_test !== 1 || (!recording && (c.camera_busy || c.telemetry?.storage_block)) ?
+      $('camera-warnings').textContent || 'Check the camera mode and storage.' : '';
+  $('test-update').hidden = !!wifi || c.rec_test !== undefined;
+  $('test-status').textContent = cameraNames[c.camera] + ' · ' + state;
+  $('test-status').classList.toggle('active', !!(known && recording && !wifi && !c.saving));
+  $('test-hint').textContent = block || ([3, 4, 6].includes(c.record_result) ? $('device-status').textContent :
+    recording ? 'Stop recording before you disconnect. Wait for the clip to finish saving.' :
+    'Record a test clip on the camera. The radio trigger is paused during setup.');
+  button.textContent = starting ? 'Starting…' : stopping ? 'Stopping…' : recording ? 'Stop recording' : 'Start recording';
+  button.classList.toggle('stop', recording);
+  button.disabled = !!busy || !client || !!block;
+}
+
 function renderControls() {
   const unavailable = busy || !client;
   const readOnly = !current || (busy && busy !== 'poll') || !!current?.storage_error || !!current?.reset_pending;
   $('connect').disabled = !supported || busy || !!client;
   $('disconnect').disabled = busy || !transport;
-  $('standard-ota').disabled = $('uart').disabled = $('direct').disabled = wifiPage || busy || !!transport;
+  $('expert').disabled = wifiPage || busy || !!transport;
+  $('expert-switch').hidden = wifiPage || !!current || $('connection').hidden;
+  $('ttl-install').hidden = !viaTTL() || !$('install-link') || busy || !!transport;
+  $('standard-ota').disabled = $('direct').disabled = viaTTL() || $('expert').disabled;
+  $('uart').disabled = $('direct').disabled || $('direct').checked;
   $('refresh').disabled = unavailable;
   document.body.classList.toggle('online', !!current);
   $('live').hidden = !current;
@@ -241,7 +284,7 @@ function renderControls() {
   $('camera-info').textContent = cameraNotes[selected] || '';
   $('wiring-link').hidden = !current;
   if (current) wiringPreview();
-  $('save-settings').disabled = $('save-layout').disabled = locked;
+  $('save-layout').disabled = locked;
   $('save-camera').disabled = locked || !options.changed || !selected || (selected === NANO && $('nano-option').disabled);
   $('save-camera').hidden = !options.changed;
   $('settings-controls').disabled = readOnly || options.changed || current?.settings_raw === undefined;
@@ -266,6 +309,8 @@ function renderControls() {
   $('record-mode').disabled = !extended;
   $('mode-hint').textContent = modes[Number($('record-mode').value)];
   $('automatic').hidden = !options.automatic;
+  $('retry-hint').hidden = !$('auto-record').checked;
+  $('user-label').textContent = [2, 3].includes(Number($('record-mode').value)) ? 'Recording button' : 'Recording switch';
   showField('stop-delay', options.delay);
   showField('low-remaining', extended);
   showField('heads-up', extended);
@@ -279,6 +324,8 @@ function renderControls() {
   $('action2-auto-video').disabled = !options.action2 || current.action2_controls !== 1;
   $('action2-update').hidden = !options.action2 || current.action2_controls === 1;
   $('action2-tokens').hidden = current?.action2_controls !== 1;
+  renderRecordingTest();
+  renderDraft();
   $('layout-controls').disabled = readOnly || options.changed || current?.osd_layout_version !== 1;
   renderLayout();
   $('export-diagnostics').disabled = busy || !current;
@@ -305,7 +352,7 @@ function renderControls() {
   $('flash').disabled = locked || !current || !pkg || !!current.reset_pending || !!problem;
   $('cancel').disabled = !flashing || cancelRequested;
   $('update-link').hidden = !$('tools').hidden || !updating;
-  $('connection-badge').textContent = busy && busy !== 'poll' ? 'Busy' : client ? (current.wifi_active ? 'Wi-Fi' : 'USB') + ' connected' : 'Offline';
+  $('connection-badge').textContent = busy && busy !== 'poll' ? 'Busy' : client ? (current.wifi_active ? 'Wi-Fi' : viaTTL() ? 'USB–TTL' : 'USB') + ' connected' : 'Offline';
   $('connection-badge').classList.toggle('connected', !!client);
   firmwarePanel?.(current, locked || !!current?.reset_pending, updating);
 }
@@ -354,7 +401,9 @@ function showInfo(value, populate) {
   const pairing = [3, 5].includes(value.phase) && value.camera !== 3;
   $('pair-code').hidden = !pairing; $('pair-code').textContent = pairing ? `Pairing code ${String(value.pairing_code ?? 0).padStart(4, '0')} · Confirm on the camera screen.` : '';
   const messages = [];
-  if (value.camera_busy) messages.push('Wait for camera standby before saving, resetting or updating. You can still edit drafts.');
+  const liveClip = value.recording && value.recording_valid && value.phase === 7 && !value.saving && value.rec_test === 1;
+  if (value.camera_busy) messages.push(liveClip ? 'The camera is recording. Disconnecting will leave it running.' :
+    'Wait for camera standby before saving, resetting or updating. You can still edit drafts.');
   if (value.profile_save_error) messages.push(profileWarning);
   if (value.pending_verify) messages.push('The new firmware is completing its first boot checks.');
   if (value.storage_error) messages.push('A storage error prevents saving the camera selection and settings. Repair storage or update the firmware.');
@@ -365,9 +414,17 @@ function showInfo(value, populate) {
   if (value.control_raw === undefined) messages.push('Update the firmware to configure ARM, button modes and the stop delay.');
   else if (value.saved_control_raw !== value.control_raw) messages.push('Restart to apply the saved recording settings.');
   $('pending').textContent = messages.join(' ');
+  if (liveClip) {
+    const link = document.createElement('a');
+    link.href = '#recording';
+    link.textContent = 'Go to recording controls';
+    $('pending').append(' ', link);
+  }
+  $('pending').classList.toggle('camera-only', !!value.camera_busy && messages.length === 1 && value.rec_test !== undefined);
   $('preflight-status').textContent = value.wifi_active ?
     'Exit Wi-Fi when finished. Check recording and the OSD on the hardware.' :
     telemetry?.storage_block ? 'New recordings are blocked. Check camera storage before the next clip.' :
+    viaTTL() ? 'Disconnect the adapter before reconnecting the FC. Verify recording and the OSD before flight.' :
     'After the FC power cycle, verify that the OSD updates and the camera starts and stops recording.';
   const duration = seconds => seconds == null ? 'unknown' : `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
   const storage = nano ? 'Internal free space' : action2 ? 'Free space' : 'SD free space';
@@ -398,7 +455,6 @@ function showInfo(value, populate) {
   if (all || populate === 'camera') $('camera').value = value.camera;
   if (settings) {
     if (saved) populateFields(basicFields, saved);
-    if ($('link-pause').checked || value.link_paused) $('advanced').open = true;
     if (value.control_raw === undefined) $('record-mode').value = '0';
     else populateFields(controlFields, savedControl(value));
   }
@@ -418,7 +474,7 @@ async function closeConnection(sendExit = true) {
   for (const id of ['board', 'version', 'phase', 'battery']) $(id).textContent = '—';
   for (const id of ['preflight-status', 'camera-telemetry', 'camera-warnings', 'pending', 'pair-code', 'wifi-credentials']) $(id).textContent = '';
   $('pair-code').hidden = true;
-  $('device-status').textContent = wifiPage ? 'Disconnected. The module may still be in Wi-Fi mode. Reconnect and select Exit Wi-Fi or power cycle the module.' : 'Disconnected. Power cycle the flight controller to restore normal control.';
+  $('device-status').textContent = viaTTL() ? 'USB–TTL disconnected.' : wifiPage ? 'Disconnected. The module may still be in Wi-Fi mode. Reconnect and select Exit Wi-Fi or power cycle the module.' : 'Disconnected. Power cycle the flight controller to restore normal control.';
   if (transport) { const closing = transport; transport = null; await closing.close(); }
 }
 async function run(action, disconnectOnError = true, background = false) {
@@ -434,7 +490,8 @@ async function run(action, disconnectOnError = true, background = false) {
     if (disconnectOnError) await closeConnection();
   } finally {
     busy = false; flashing = updating = false; renderControls();
-    if (client) poll = setTimeout(pollStatus, 8000);
+    const confirming = current && ([1, 2].includes(current.record_result) || current.saving || current.telemetry?.starting);
+    if (client) poll = setTimeout(pollStatus, current?.rec_test !== undefined && confirming ? 750 : 8000);
   }
 }
 function pollStatus() {
@@ -454,7 +511,7 @@ if (wifiPage) {
     document.addEventListener(event, () => { lastActivity = Date.now(); }, { passive: true });
 }
 $('connect').addEventListener('click', () => {
-  if (!wifiPage && !$('direct').checked && !$('uart').reportValidity()) return;
+  if (!wifiPage && !viaTTL() && !$('direct').checked && !$('uart').reportValidity()) return;
   return run(connect);
 });
 async function connect() {
@@ -464,27 +521,81 @@ async function connect() {
     let port;
     try { port = await navigator.serial.requestPort(); }
     catch (error) {
-      if (error.name === 'NotFoundError') return result('No port selected. Choose the flight controller USB port when ready.');
+      if (error.name === 'NotFoundError') return result(viaTTL() ? 'No port selected. Choose your USB–TTL adapter.' : 'No port selected. Choose the flight controller USB port when ready.');
       throw error;
     }
-    transport = new SerialTransport(port); transport.standardOnly = $('standard-ota').checked;
+    transport = new SerialTransport(port); transport.standardOnly = viaTTL() || $('standard-ota').checked;
     await transport.open();
-    if (!$('direct').checked) await enterPassthrough(transport, $('uart').value, log);
+    if (!viaTTL() && !$('direct').checked) await enterPassthrough(transport, $('uart').value, log);
   }
-  client = new Client(transport); showInfo(await client.info(true), 'all');
-  result(wifiPage ? 'Connected to the local Wi-Fi page. Camera and flight controller controls are disabled. Exit Wi-Fi when finished.' : 'Connected to QuadREC. Radio recording controls and the OSD are paused. Power cycle the flight controller when finished.', 'success');
+  client = new Client(transport);
+  try { showInfo(await client.info(true), 'all'); }
+  catch (error) {
+    if (viaTTL() && error instanceof TimeoutError)
+      throw new Error('No response from QuadREC. Check the setup pins and power, then restart with BOOT released. For a blank board, use the web installer.');
+    throw error;
+  }
+  result(viaTTL() ? 'Connected directly to QuadREC. Open Tools to update firmware.' :
+    wifiPage ? 'Connected to the local Wi-Fi page. Camera and flight controller controls are disabled. Exit Wi-Fi when finished.' : 'Connected to QuadREC. Radio recording controls and the OSD are paused. Power cycle the flight controller when finished.', 'success');
+}
+const uartHint = $('connection-hint').textContent;
+const fcLabels = ['connection-title', 'connection-description', 'connect', 'maintenance-notice', 'pin-host', 'speed-hint']
+  .map(id => [id, [...$(id).childNodes]]);
+function setExpertMode() {
+  const ttl = viaTTL();
+  document.body.classList.toggle('ttl', ttl);
+  $('ttl-wiring').hidden = !ttl;
+  $('direct').checked = false;
+  $('result').hidden = true;
+  if (ttl) {
+    $('connection-title').textContent = 'Connect via USB–TTL';
+    $('connection-description').textContent = 'For settings and updates, start QuadREC normally with BOOT released. Select the adapter’s serial port.';
+    $('connect').textContent = 'Connect to board';
+    $('pin-host').textContent = 'USB–TTL adapter';
+    $('speed-hint').textContent = 'USB–TTL updates run at 115200 baud.';
+    $('maintenance-notice').textContent = 'Disconnect the FC and flight battery before wiring. Use 3.3 V logic and a separate regulated board supply. Leave adapter VCC, DTR and RTS disconnected.';
+  } else {
+    for (const [id, nodes] of fcLabels) $(id).replaceChildren(...nodes);
+  }
+  updateTransportLabel();
 }
 function updateTransportLabel() {
-  if (!wifiPage) $('transport-label').textContent = $('direct').checked ? 'USB · Passthrough' : 'USB · MSP 115200';
+  if (wifiPage) return;
+  const direct = $('direct').checked, uart = $('uart').value;
+  $('transport-label').textContent = viaTTL() ? 'USB–TTL · 115200' : direct ? 'USB · Passthrough' : 'USB · MSP 115200';
+  $('uart').closest('label').hidden = viaTTL() || direct;
+  $('connection-hint').textContent = viaTTL() ? ($('install-link') ? 'Use Flash blank board only for first installation or recovery.' : 'For first installation or recovery, use Expert mode on the hosted site.') :
+    direct ? 'Reconnecting to the UART already in passthrough. No UART selection needed.' :
+    uart ? 'Check that MSP is enabled at 115200 on UART' + uart + ' in Betaflight.' : uartHint;
+  renderControls();
 }
+$('expert').addEventListener('change', () => {
+  setExpertMode();
+  $('connection-title').scrollIntoView({ block: 'center' });
+});
 $('direct').addEventListener('change', updateTransportLabel);
-$('uart').addEventListener('input', () => { $('direct').checked = false; updateTransportLabel(); });
+$('uart').addEventListener('change', updateTransportLabel);
 $('disconnect').addEventListener('click', () => run(async () => {
   await closeConnection();
-  result(wifiPage ? 'Disconnected from this page. The module is still in Wi-Fi mode. Hold BOOT for 1.2 seconds and release to exit.' : 'Disconnected. Power cycle the flight controller to exit passthrough.');
+  result(viaTTL() ? 'USB–TTL disconnected. Power off before changing the wiring.' :
+    wifiPage ? 'Disconnected from this page. The module is still in Wi-Fi mode. Hold BOOT for 1.2 seconds and release to exit.' : 'Disconnected. Power cycle the flight controller to exit passthrough.');
 }));
 $('refresh').addEventListener('click', () => run(async () => { showInfo(await client.info()); result('Status refreshed. Your draft settings are unchanged.', 'success'); }));
-for (const id of ['camera', 'record-mode', 'auto-stop', 'osd', 'hilight-user', 'user']) $(id).addEventListener('change', renderControls);
+for (const id of ['camera', 'record-mode', 'auto-record', 'auto-stop', 'osd', 'hilight-user', 'user']) $(id).addEventListener('change', renderControls);
+$('test-recording').addEventListener('click', () => {
+  const start = !current.recording;
+  $('result').hidden = true;
+  return run(async () => {
+    try {
+      await client.request(CMD.TEST_RECORDING, Uint8Array.of(Number(start)));
+      log(start ? 'Recording start requested.' : 'Recording stop requested.');
+    } catch (error) {
+      if (!(error instanceof DeviceError)) throw error;
+      result('The module declined the recording request. Check the updated camera status.', 'error');
+    }
+    showInfo(await client.info());
+  });
+});
 $('save-camera').addEventListener('click', () => run(async () => {
   const camera = Number($('camera').value); await client.request(CMD.CAMERA, Uint8Array.of(camera));
   showInfo(await client.reboot({ camera }), 'camera'); result('Camera selection saved and verified after restart.', 'success');
@@ -503,6 +614,33 @@ $('set-dji-wake').addEventListener('click', () => run(async () => {
   showInfo(await client.setDjiWake(current, enabled));
   result('Auto wake ' + (enabled ? 'enabled' : 'disabled') + ' for this camera from the next normal startup.', 'success');
 }));
+function recordingDraft() {
+  const options = policy();
+  const fields = current.control_raw === undefined ? basicFields : {...basicFields, ...controlFields};
+  const changes = {};
+  for (const [key, id] of Object.entries(fields)) {
+    const input = $(id);
+    if (key === 'action2_auto_video' && input.disabled || key === 'gopro_auto_wake' && !options.gopro ||
+        key === 'hilight_user' && !options.tag) continue;
+    const value = input.type === 'checkbox' ? input.checked : input.type === 'number' ? input.valueAsNumber : Number(input.value);
+    if (key === 'stop_delay_seconds' && !options.delay && (!Number.isInteger(value) || value < 0 || value > 30)) continue;
+    changes[key] = value;
+  }
+  if (current.osd_layout_version !== 1) changes.osd_lines = Number($('osd').value);
+  return changes;
+}
+function renderDraft() {
+  const available = current?.settings_raw !== undefined;
+  const saved = available && {...savedSettings(current), ...(current.control_raw === undefined ? {} : savedControl(current))};
+  const changed = available && Object.entries(recordingDraft()).some(([key, value]) => saved[key] !== value);
+  const restart = available && (current.settings_raw !== (current.saved_settings_raw ?? current.settings_raw) ||
+    current.control_raw !== (current.saved_control_raw ?? current.control_raw));
+  $('draft-status').textContent = changed ? 'Unsaved changes' : restart ? 'Restart to apply saved settings' : '';
+  $('undo-settings').hidden = !changed;
+  $('save-settings').disabled = !!busy || !!current?.camera_busy || (!changed && !restart);
+}
+$('settings-controls').addEventListener('input', renderDraft);
+$('undo-settings').addEventListener('click', () => showInfo(current, 'settings'));
 $('save-settings').addEventListener('click', () => {
   // Disabled fieldsets skip native validation, so check before run() locks them.
   for (const field of $('settings-controls').elements) {
@@ -513,18 +651,7 @@ $('save-settings').addEventListener('click', () => {
       return;
     }
   }
-  const options = policy();
-  const fields = current.control_raw === undefined ? basicFields : {...basicFields, ...controlFields};
-  const changes = {};
-  for (const [key, id] of Object.entries(fields)) {
-    const input = $(id);
-    if (key === 'action2_auto_video' && input.disabled || key === 'gopro_auto_wake' && !options.gopro ||
-        key === 'hilight_user' && !options.tag) continue;
-    const value = input.type === 'checkbox' ? input.checked : input.type === 'number' ? input.valueAsNumber : Number(input.value);
-    if (key === 'stop_delay_seconds' && (!Number.isInteger(value) || value < 0 || value > 30)) continue;
-    changes[key] = value;
-  }
-  if (current.osd_layout_version !== 1) changes.osd_lines = Number($('osd').value);
+  const changes = recordingDraft();
   const tag = changes.hilight_user ?? savedSettings(current).hilight_user;
   if (tag + 39 === changes.user_mode_id) {
     return result('Use different USER modes for HiLight and the recording switch. USER' + tag + ' is reserved for GoPro HiLight.', 'error');
@@ -648,7 +775,7 @@ $('wifi-enter').addEventListener('click', () => run(async () => {
   try { await client.request(CMD.WIFI_ENTER, undefined, 1000, 1); }
   finally { await closeConnection(false); }
   $('wifi-credentials').textContent = credentials;
-  result('Wi-Fi mode requested. Connect your phone to the hotspot in Tools → Wi-Fi maintenance and open the URL. If the hotspot does not appear, check the module status again. The flight controller is still in passthrough. Power cycle it when finished.');
+  result('Wi-Fi mode requested. Connect your phone to the hotspot in Tools → Wi-Fi maintenance and open the URL. If the hotspot does not appear, check the module status again.' + (viaTTL() ? '' : ' The flight controller is still in passthrough. Power cycle it when finished.'));
 }));
 $('wifi-exit').addEventListener('click', () => run(async () => {
   await client.request(CMD.RUN); await closeConnection(false);
@@ -708,7 +835,8 @@ async function flashFirmware(selectedPackage, expectedDevice) {
   const seconds = ((performance.now() - started) / 1000).toFixed(1);
   $('progress-text').textContent = `Update complete · Version and ELF fingerprint verified · ${mode} · ${seconds} s`;
   log($('progress-text').textContent);
-  result(wifiPage ? 'Firmware and ELF fingerprint verified after restart. Exit Wi-Fi when you finish setup.' : 'New firmware started. Version and ELF fingerprint verified. Power cycle the flight controller.', 'success');
+  result(wifiPage ? 'Firmware and ELF fingerprint verified after restart. Exit Wi-Fi when you finish setup.' :
+    'New firmware started. Version and ELF fingerprint verified.' + (viaTTL() ? '' : ' Power cycle the flight controller.'), 'success');
 }
 $('cancel').addEventListener('click', () => { cancelRequested = true; renderControls(); $('progress-text').textContent = 'Canceling after the current packet…'; });
 $('clear-log').addEventListener('click', () => { $('log').textContent = ''; });
@@ -733,6 +861,7 @@ if (!supported) $('phone-help').open = true;
 if (wifiPage) {
   $('first-use').hidden = true;
   $('wifi-enter').hidden = true;
+  $('speed-hint').hidden = true;
   $('connect').textContent = 'Connect over Wi-Fi';
   $('disconnect').textContent = 'Disconnect page';
   $('connection-title').textContent = 'Connect to QuadREC';
@@ -746,5 +875,8 @@ if (wifiPage) {
   for (const link of document.querySelectorAll('a[href^="bf-setup.html"]')) link.hidden = true;
   $('help-link').removeAttribute('target');
   $('help-link').href = '#wifi-section'; $('help-link').textContent = 'Wi-Fi help';
+} else if (new URLSearchParams(location.search).get('transport') === 'ttl') {
+  $('expert').checked = true;
+  setExpertMode();
 }
 showPage();

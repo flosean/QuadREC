@@ -490,6 +490,7 @@ static bool blocks_maintenance(const camera_controller_state_t *state)
     bool connected = state->link_connected || state->phase == CAMERA_PHASE_READY;
     return state->command_pending || (connected && (state->recording || state->saving ||
         state->phase != CAMERA_PHASE_READY || !state->recording_valid)) ||
+        state->record_result == CAMERA_RECORD_STARTING || state->record_result == CAMERA_RECORD_STOPPING ||
         state->record_result == CAMERA_RECORD_UNKNOWN || state->record_result == CAMERA_RECORD_STOP_FAILED;
 }
 static bool camera_busy(void)
@@ -574,7 +575,7 @@ static esp_err_t info(void)
         "\"control_raw\":%lu,\"saved_control_raw\":%lu,\"stop_delay_remaining\":%u,\"stop_storage_error\":%d,"
         "\"telemetry_version\":1,\"gopro_controls\":1,\"action2_controls\":1,\"nano_capable\":1,\"osd_layout_version\":1,"
         "\"wifi_capable\":1,\"wifi_active\":%u,\"reset_capable\":1,\"reset_pending\":%lu,"
-        "\"fast_ota\":1,\"ota_slot\":%u,\"diag_v\":1,\"profile_save_error\":%u,\"camera_busy\":%u,\"dji_wake\":%u,\"wake_peer\":\"%s\"}",
+        "\"fast_ota\":1,\"ota_slot\":%u,\"diag_v\":1,\"profile_save_error\":%u,\"camera_busy\":%u,\"rec_test\":%u,\"dji_wake\":%u,\"wake_peer\":\"%s\"}",
         app->project_name, app->version, (unsigned long)(next ? next->size : 0),
         (unsigned)s_camera, (unsigned)state.phase, state.pairing_code,
         state.recording, state.recording_valid, state.command_pending, state.saving,
@@ -587,7 +588,7 @@ static esp_err_t info(void)
         (unsigned long)rr_control_encode(&s_settings), (unsigned long)rr_control_encode(&s_saved_settings),
         state.stop_delay_remaining, s_stop_storage, ground_wifi_active(), (unsigned long)rr_reset_pending(),
         (unsigned)esp_ota_get_running_partition()->subtype & 1U,
-        state.profile_save_error, blocks_maintenance(&state), (unsigned)wake, wake_peer);
+        state.profile_save_error, blocks_maintenance(&state), camera_can_request_recording(&state), (unsigned)wake, wake_peer);
     return json_reply(n);
 }
 static const char *json_number(char text[21], bool valid, int64_t value)
@@ -797,11 +798,18 @@ static esp_err_t execute(const rr_packet_t *p)
         return ESP_ERR_INVALID_STATE;
     if (p->length && cmd != RR_SET_CAMERA && cmd != RR_SET_SETTINGS && cmd != RR_SET_OSD_LAYOUT &&
         cmd != RR_RESET && cmd != RR_BEGIN && !data && cmd != RR_Z_BEGIN && cmd != RR_OTA_BAUD && cmd != RR_CHOOSE &&
-        cmd != RR_DJI_WAKE && cmd != RR_SET_UART_DIRECTION) return ESP_ERR_INVALID_SIZE;
+        cmd != RR_DJI_WAKE && cmd != RR_SET_UART_DIRECTION && cmd != RR_TEST_RECORDING) return ESP_ERR_INVALID_SIZE;
     if (picker_busy() && !query && !session && cmd != RR_NEARBY && cmd != RR_CHOOSE &&
         cmd != RR_CANCEL_SCAN && cmd != RR_SCAN) return ESP_ERR_INVALID_STATE;
     switch (cmd) {
     case RR_HELLO: case RR_INFO: return info();
+    case RR_TEST_RECORDING:
+        if (p->length != 1) return ESP_ERR_INVALID_SIZE;
+        if (p->payload[0] > 1) return ESP_ERR_INVALID_ARG;
+        if (s_reply_writer || ground_wifi_active() || s_committed || s_settings.link_paused ||
+            (p->payload[0] && (s_saved_settings.link_paused || s_storage != ESP_OK)))
+            return ESP_ERR_INVALID_STATE;
+        return camera_controller_test_recording(p->payload[0] != 0);
     case RR_DJI_WAKE: {
         if (p->length != 8) return ESP_ERR_INVALID_SIZE;
         if (p->payload[0] > 1) return ESP_ERR_INVALID_ARG;

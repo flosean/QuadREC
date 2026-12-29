@@ -1,9 +1,13 @@
-import { boards, getUpdate, verifiedFile } from './release.mjs';
+import { boards, updateBoards, getUpdate, verifiedFile } from './release.mjs';
 
-export async function detectBoard(loader) {
-  await loader.detectChip('default_reset', 4);
-  const board = boards.find(b => b.chip === loader.chip.CHIP_NAME && b.chipId === loader.chip.IMAGE_CHIP_ID);
-  if (!board) throw new Error('This installer only supports the C3-Zero and C6-LCD-1.47.');
+export async function detectBoard(loader, ttlKey = null) {
+  const selected = updateBoards.find(b => b.key === ttlKey);
+  if (ttlKey !== null && !selected) throw new Error('Select the board model first.');
+  await loader.detectChip(selected ? 'no_reset' : 'default_reset', 4);
+  const board = (selected ? [selected] : boards).find(b =>
+    b.chip === loader.chip.CHIP_NAME && b.chipId === loader.chip.IMAGE_CHIP_ID);
+  if (!board) throw new Error(selected ? 'Chip does not match ' + selected.name + '.' :
+    'This installer only supports the C3-Zero and C6-LCD-1.47.');
   const security = await loader.getSecurityInfo();
   if (loader.secureDownloadMode || security.chipId !== board.chipId || security.flashCryptCnt !== 0 ||
       security.parsedFlags?.SECURE_BOOT_EN !== false || security.parsedFlags?.SECURE_DOWNLOAD_ENABLE !== false)
@@ -33,14 +37,14 @@ export async function prepareInstall(board, release) {
         !/^[a-f0-9]{32}$/.test(entry.md5)) throw new Error('Invalid installation file.');
     if (name === 'bootloader.bin' && (data[0] !== 0xe9 || data[12] !== board.chipId || data[13] !== 0))
       throw new Error('Bootloader chip mismatch.');
-    files.push({ name, address, data, md5: entry.md5 });
+    files.push({ boardId: board.id, name, address, data, md5: entry.md5 });
   }
   return files;
 }
 
 export async function writeInstall(loader, board, files, progress) {
   if (loader.chip.CHIP_NAME !== board.chip || await loader.detectFlashSize() !== board.size ||
-      files.length !== layout.length || files.some((f, i) => f.address !== layout[i][1] ||
+      files.length !== layout.length || files.some((f, i) => f.boardId !== board.id || f.address !== layout[i][1] ||
         f.name !== layout[i][0] || !f.data.length || f.data.length > (layout[i][2] || board.capacity)))
     throw new Error('Board or flash layout mismatch. Detect the board again.');
   const total = files.reduce((sum, file) => sum + file.data.length, 0);

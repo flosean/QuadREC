@@ -2,7 +2,9 @@
 
 [Publish configurator](../../.github/workflows/pages.yml) builds the enabled catalogs from the stable tags in [config/releases.json](../../config/releases.json). Push site or release selection changes to `main` or run the workflow manually on `main`. Publishing a release alone leaves the site unchanged.
 
-Include the C3 and C6 USB and update packages, offline configurator, notices and checksums in the Flight release. For Mini R5, include `QuadREC-X.Y.Z-r5-update.zip` (application ID `rotorrec_c3_mini_r4`, OTA only). USB detection covers C3-Zero and C6-LCD. Verify the finished release before changing its `vX.Y.Z` pin.
+Include the C3 and C6 USB and update packages, offline configurator, notices and checksums in the Flight release. For Mini R5, include `QuadREC-X.Y.Z-r5-update.zip` (application ID `rotorrec_c3_mini_r4`). Native USB detection covers C3-Zero and C6-LCD. Verify the finished release before changing its `vX.Y.Z` pin.
+
+The [Expert mode](../web-configurator/README.md#expert-mode) installer requires manual download mode and explicit board selection. For Mini R5, staging uses the verified C3 bootloader, partition table and initial OTA data with the R5 application. Keep the shared C3 boot settings and partition layout compatible when changing either profile. Test all three boards over an external adapter before claiming hardware acceptance.
 
 Remote uses `remote-vX.Y.Z` and must be published with GitHub's `make_latest=false` so the repository's Latest remains Flight. Keep the Remote pin at `null` until hardware acceptance and recovery checks are complete.
 

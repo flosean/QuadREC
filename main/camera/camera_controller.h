@@ -13,6 +13,8 @@ const char *camera_controller_recovery_status(void);
 void camera_controller_short_press(void);
 /* Nonblocking: ESP_OK means accepted, not camera-confirmed. */
 esp_err_t camera_controller_request_recording(bool recording);
+/* Explicit USB setup target. Never replay a bench test as a flight input. */
+esp_err_t camera_controller_test_recording(bool recording);
 esp_err_t camera_controller_automate_recording(bool recording, uint32_t manual_sequence);
 esp_err_t camera_controller_persist_stop(bool pending, uint8_t remaining, uint32_t manual_sequence);
 void camera_controller_stop_status(uint8_t seconds, bool review, uint32_t sequence);

@@ -1,8 +1,14 @@
-# QuadREC Flight 1.5.6 verification
+# QuadREC Flight 2.0.0 verification
 
-[Flight download checksums](https://github.com/flosean/QuadREC/releases/download/v1.5.6/SHA256SUMS.txt) · [Bench checklist](user-journey.md#7-hardware-acceptance-checklist) · [Remote verification](remote.md#software-verification)
+[Flight download checksums](https://github.com/flosean/QuadREC/releases/download/v2.0.0/SHA256SUMS.txt) · [Bench checklist](user-journey.md#7-hardware-acceptance-checklist) · [Remote verification](remote.md#software-verification)
 
-## Tested on hardware
+## Flight 2.0.0
+
+The C3-Zero, C6-LCD and Mini R5 builds passed package and embedded web asset checks. The staged release passed 89 web tests, 58 Python tests and the native host suites. Chrome exercised simulated FC USB, Wi-Fi and USB–TTL sessions, including start and stop requests against the host management receiver. Installer tests simulated the serial device and checked all four Mini R5 write ranges.
+
+Physical acceptance is pending. Test USB–TTL installation, cold boot, direct updates, camera start and stop, saved clips and radio control using the [regression checklist](setup-review.md). The hardware observations below predate 2.0.0.
+
+## Earlier hardware observations
 
 ### Mini R5 USB updates · 2026-12-29
 
@@ -15,7 +21,7 @@ One Mini R5 prototype with the Mini R4 application ID ran both transfers over UA
 
 The second run used Node with a Windows pyserial adapter. The FC was already in variable-rate passthrough. The time includes compression, speed changes, erase, transfer and restart verification. Neither timing includes an FC power cycle.
 
-The 1,663,760-byte image transferred as 950,925 compressed bytes in 102 blocks and 982 frames with two retransmissions. The running slot changed from 1 to 0. Pending verification cleared, the ELF fingerprint and settings matched, and MSP returned after a power cycle with ARM off and no RX loss or failsafe. The [R5 package](build-and-flash.md#release-packages) contains that application.
+The 1,663,760-byte image transferred as 950,925 compressed bytes in 102 blocks and 982 frames with two retransmissions. The running slot changed from 1 to 0. Pending verification cleared, the ELF fingerprint and settings matched, and MSP returned after a power cycle with ARM off and no RX loss or failsafe. The [1.5.6 R5 package](https://github.com/flosean/QuadREC/releases/download/v1.5.6/QuadREC-1.5.6-r5-update.zip) contains that application.
 
 These timings describe one setup. Native browser serial timing, other FCs and recovery after physical power loss still need testing.
 
@@ -35,7 +41,7 @@ The observations below include development builds. Repeat them on the exact boar
 
 **Elapsed time.** BLE diagnostics did not produce a native elapsed counter. After a forced disconnect the camera reconfirmed recording in 12.42 seconds and later stopped successfully. A separate Wi-Fi experiment read native time, but BLE control did not recover alongside Wi-Fi. Flight uses BLE and marks locally estimated elapsed time with `~`. Reconnecting to an active clip leaves elapsed time unknown.
 
-## Software checks
+## Earlier software checks
 
 - All 88 web tests passed with the staged Flight 1.5.6 site. The C3 and C6 applications matched between their USB and update packages. The installer excludes Mini R5 from automatic USB detection.
 - Chrome tested simulated serial and Wi-Fi devices. Chrome and Edge verified the R5 reinstall flow with a simulated UART5 device.

@@ -49,11 +49,12 @@ const requests = [];
 const cli = new Map([
   ['#', ''],
   ['version', '# Betaflight / STM32\r\n# '],
-  ['serial', 'set msp_2_uart = UART3\r\n# '],
+  ['serial', 'set msp_1_uart = UART1\r\nset msp_2_uart = UART3\r\n# '],
   ['get msp_2_baud', 'msp_2_baud = 115200\r\n# '],
   ['serialpassthrough UART3 0 rxtx', 'Port1 baud rate change over USB enabled.\r\nForwarding, power cycle to exit.']
 ]);
-let extraTelemetry = {};
+let extraTelemetry = {}, rejectTest = false;
+const testTargets = [];
 let pickerState = 'idle', outcome = 'saved', choice;
 const nearby = [
   {name: 'Twin <b>', address: 'AA:22:33:44:55:66', type: 0, rssi: -33},
@@ -82,6 +83,14 @@ const port = {
       if (packet.session !== deviceSession || packet.sequence !== deviceSequence + 1) throw Error('Wrong session or sequence');
       deviceSequence = packet.sequence;
       const data = new DataView(packet.payload.buffer, packet.payload.byteOffset, packet.payload.byteLength);
+      if (packet.command === CMD.TEST_RECORDING) {
+        if (wifiTest || packet.payload.length !== 1 || packet.payload[0] > 1) throw Error('Invalid test request');
+        testTargets.push(packet.payload[0]);
+        if (!rejectTest) {
+          state.record_result = packet.payload[0] ? 1 : 2;
+          state.camera_busy = 1;
+        }
+      }
       if (packet.command === CMD.CAMERA) selectedCamera = packet.payload[0];
       if (packet.command === CMD.UART_DIRECTION) {
         if (packet.payload.length !== 1 || packet.payload[0] > 2) throw Error('Invalid UART setting');
@@ -139,6 +148,7 @@ const port = {
           remain_time: null, remain_capacity: 0, parameters: '4K 60', warnings: state.camera === 4 ? 2048 : 3,
           ...extraTelemetry})) : new Uint8Array();
       const payload = new Uint8Array(4 + json.length); payload.set(json, 4);
+      if (packet.command === CMD.TEST_RECORDING && rejectTest) payload.set(u32(0x103));
       this.controller.enqueue(encode(packet.command | 0x80, packet.session, packet.sequence, payload));
       if (packet.command === CMD.REBOOT) {
         moduleRate = 115200;
@@ -189,7 +199,7 @@ try {
   let picks = 0, backgroundPoll;
   const schedule = win.setTimeout.bind(win);
   win.setTimeout = (callback, delay, ...args) => {
-    if (delay === 8000) { backgroundPoll = callback; return 0; }
+    if (delay === 8000 || delay === 750) { backgroundPoll = callback; return 0; }
     return schedule(callback, delay, ...args);
   };
   Object.defineProperty(win.navigator, 'serial', { value: { requestPort: async () => { picks++; return port; }, addEventListener() {} }, configurable: true });
@@ -210,9 +220,20 @@ try {
     'offline settings include a route back to Device');
   $('gate').querySelector('a').click(); await until(() => !$('connection').hidden);
   if (!wifiTest) {
-    $('uart').value = '21'; await click('connect');
+    check($('expert-switch').closest('footer') && !$('expert-switch').hidden,
+      'Expert mode starts in the Device footer');
+    check($('uart').tagName === 'SELECT' && !$('uart').value && $('uart').required &&
+      $('uart').options.length === 11 && $('uart').options[10].text === 'UART10', 'explicit UART1–10 dropdown');
+    await click('connect');
+    check(!picks, 'blank UART cannot start automatic passthrough');
+    $('direct').click();
+    check($('uart').disabled && $('uart').closest('label').hidden, 'passthrough skips UART selection');
+    $('direct').click();
+    $('uart').value = '11'; await click('connect');
     check(picks === 0, 'invalid UART blocked before opening the USB picker');
     $('uart').value = '3';
+    $('uart').dispatchEvent(new win.Event('change'));
+    check($('connection-hint').textContent.includes('UART3'), 'selected port shown in MSP reminder');
   }
   $('direct').checked = wifiTest; await click('connect');
   if (!wifiTest) check(cli.size === 0 && requests[0] === CMD.HELLO, 'named UART and verified MSP baud before HELLO');
@@ -220,6 +241,62 @@ try {
   check($('control-snapshot').textContent.includes('Unavailable'), 'older firmware does not invent a control history');
   check($('flight-observation').hidden && !requests.includes(CMD.DIAGNOSTICS), 'legacy firmware skips optional diagnostics');
   check($('uart-options').hidden && $('save-uart').disabled, 'legacy firmware hides UART direction');
+  await navigate('recording');
+  check($('test-recording').disabled && $('test-hint').textContent.includes(wifiTest ? 'Wi-Fi' : 'firmware'),
+    'test explains missing USB or firmware support');
+  check($('save-settings').disabled, 'unchanged settings do not offer a restart');
+  $('record-mode').value = '2'; $('record-mode').dispatchEvent(new win.Event('change'));
+  check($('user-label').textContent === 'Recording button' &&
+    [...$('user').options].map(option => option.text).join() === 'USER1,USER2,USER3,USER4',
+    'button mode changes the label without renaming USER assignments');
+  $('user').value = '42'; $('user').dispatchEvent(new win.Event('change'));
+  check(!$('undo-settings').hidden && !$('save-settings').disabled, 'recording draft is visible');
+  state.rec_test = 1;
+  extraTelemetry = {warnings: 0};
+  await backgroundPoll();
+  if (wifiTest) {
+    $('test-recording').click();
+    check(!testTargets.length && $('test-recording').disabled, 'Wi-Fi never sends recording requests');
+  } else {
+    state.rec_test = 0; extraTelemetry = {storage_block: 1, warnings: 2}; await backgroundPoll();
+    check($('test-recording').disabled && $('test-hint').textContent.includes('SD card full'), 'storage blocks start');
+    extraTelemetry = {warnings: 0}; state.rec_test = 1; await backgroundPoll();
+    const beforeTest = requests.length;
+    $('test-recording').click(); $('test-recording').click();
+    await until(() => !$('disconnect').disabled);
+    check(testTargets.join() === '1' && $('test-recording').disabled && $('test-status').textContent.includes('Starting'),
+      'one explicit start and no success before camera confirmation');
+    state.record_result = 0; state.recording = 1; extraTelemetry = {storage_block: 1, warnings: 2};
+    await backgroundPoll();
+    check(!$('test-recording').disabled && $('test-recording').textContent === 'Stop recording' && $('save-settings').disabled,
+      'confirmed recording allows stop even with a storage warning');
+    await navigate('connection');
+    check($('pending').querySelector('a')?.hash === '#recording' && $('pending').getClientRects().length,
+      'recording warning links back to the stop control from Device');
+    await navigate('recording');
+    check(!$('pending').getClientRects().length, 'test controls stay in place during recording');
+    await click('test-recording');
+    check(testTargets.join() === '1,0' && $('test-recording').disabled, 'explicit stop awaits camera confirmation');
+    state.recording = 0; state.saving = 1; extraTelemetry = {warnings: 0}; await backgroundPoll();
+    check($('test-recording').disabled && $('test-status').textContent.includes('Saving'), 'wait for saving');
+    state.saving = state.record_result = state.camera_busy = 0; await backgroundPoll();
+    check(!$('test-recording').disabled && $('test-status').textContent.includes('Standby') &&
+      $('user').value === '42' && !requests.slice(beforeTest).some(cmd => [CMD.SETTINGS, CMD.REBOOT].includes(cmd)),
+      'test returns to standby without saving or losing drafts');
+    state.link_paused = 1; await backgroundPoll();
+    check($('test-recording').disabled && $('test-hint').textContent.includes('Link Pause'), 'paused camera link explains how to resume');
+    state.link_paused = 0; state.recording_valid = 0; await backgroundPoll();
+    check($('test-recording').disabled, 'unconfirmed camera state cannot start a recording');
+    state.recording_valid = 1; state.record_result = 3; await backgroundPoll();
+    check(!$('test-recording').disabled && $('test-hint').textContent.includes('failed to start'), 'failed start allows an explicit retry');
+    state.record_result = 0;
+    rejectTest = true; await click('test-recording'); rejectTest = false;
+    check(!$('disconnect').disabled && $('result').textContent.includes('declined'), 'stale request refreshes without disconnect');
+  }
+  $('undo-settings').click();
+  check($('user').value === '40' && $('save-settings').disabled && $('undo-settings').hidden, 'undo restores saved values');
+  delete state.rec_test; extraTelemetry = {};
+  await navigate('connection');
   state.diag_v = 1;
   state.user_mode_id = 40;
   extraTelemetry = {history: {input: 'waiting_low', fc_age_s: 23, user: 1, armed: 0, pending: 'stop',
@@ -333,7 +410,7 @@ try {
     !telemetry.includes('SD') && $('device-status').textContent.includes('Waiting for camera confirmation'), 'signed battery telemetry, neutral storage label and unconfirmed recording start');
   extraTelemetry = {starting: 0, total_capacity: null, battery_mv: null, battery_temp_c10: null, battery_ma: 0};
   await navigate('recording');
-  $('action2-auto-video').checked = true; await click('save-settings');
+  $('action2-auto-video').click(); await click('save-settings');
   check(state.settings_raw === 0x01080050 && $('action2-auto-video').checked && $('result').textContent.includes('verified after restart'),
     'Action 2 selection survives verified restart');
   check(!$('camera-telemetry').textContent.match(/Battery temperature|Total capacity|Battery voltage/) && $('camera-telemetry').textContent.includes('0 mA'),
@@ -402,9 +479,9 @@ try {
   await click('save-settings');
   check(!$('disconnect').disabled && decodeControl(state.control_raw).stop_delay_seconds === 5, 'hidden blank delay keeps the saved value without disconnecting');
   $('stop-delay').value = '12';
-  $('hilight-user').value = '3'; await click('save-settings');
+  $('hilight-user').value = '3'; $('hilight-user').dispatchEvent(new win.Event('change')); await click('save-settings');
   check($('result').textContent.includes('different USER') && !(state.settings_raw & (7 << 20)), 'conflicting HiLight binding blocked');
-  $('hilight-user').value = '2'; $('gopro-auto-wake').checked = false;
+  $('hilight-user').value = '2'; $('gopro-auto-wake').click();
   $('record-mode').value = '3'; $('auto-stop').checked = false;
   await click('save-settings');
   check(state.settings_raw === encodeSettings({ action2_auto_video: true, gopro_auto_wake: false, hilight_user: 2, user_mode_id: 42, osd_lines: 4, led_percent: 25, low_battery_percent: 20, link_paused: false, owns_extra_lines: true }), 'GoPro settings preserve the Action 2 preference');
@@ -492,7 +569,7 @@ try {
   $('reset-confirm').checked = true; $('reset-confirm').dispatchEvent(new win.Event('change'));
   await click('reset-device');
   check(state.reset_pending === 0 && (state.settings_raw & 8) && $('result').textContent.includes('Pairings cleared and restart verified'), 'pairing removal verifies reboot and Link Pause');
-  check($('pair').disabled && $('pair-hint').textContent.includes('Link Pause') && $('advanced').open,
+  check($('pair').disabled && $('pair-hint').textContent.includes('Link Pause') && $('link-pause').checked,
     'after clearing pairings, show Link Pause before any Wi-Fi pairing advice');
   $('firmware-section').open = true;
   await selectFile(new File(['invalid'], 'bad.zip'));
@@ -554,6 +631,30 @@ try {
   }
   await click('disconnect');
   check(requests.at(-1) === CMD.EXIT && !$('connect').disabled, 'disconnect sends EXIT and releases port');
+  if (!wifiTest) {
+    $('uart').value = '';
+    $('expert').click();
+    check($('uart').disabled && $('uart').closest('label').hidden && !$('ttl-wiring').hidden &&
+      !$('direct').checked && $('direct').disabled, 'Expert mode isolates TTL from FC passthrough');
+    const before = requests.length;
+    await click('connect');
+    check(requests[before] === CMD.HELLO && $('expert-switch').hidden && $('expert').disabled && !$('disconnect').disabled &&
+      $('port-name').textContent.includes('TTL'), 'direct setup sends HELLO without CLI or UART selection');
+    await navigate('tools');
+    $('firmware-section').open = true;
+    await selectFile(file);
+    await click('flash');
+    const ttlRequests = requests.slice(before);
+    check(committed && ttlRequests.includes(CMD.BEGIN) && !ttlRequests.includes(CMD.OTA_BAUD) &&
+      $('progress-text').textContent.includes('115200 baud') && $('result').textContent.includes('fingerprint') &&
+      !$('result').textContent.includes('flight controller'), 'TTL verifies the update after restart at fixed 115200');
+    await navigate('connection');
+    await click('disconnect');
+    check(requests.at(-1) === CMD.EXIT && $('expert').checked, 'direct disconnect retains adapter mode');
+    $('expert').click();
+    check(!$('uart').disabled && !$('uart').closest('label').hidden && $('ttl-wiring').hidden &&
+      $('connect').textContent.includes('FC'), 'switch back restores FC mode');
+  } else check($('expert').disabled && !$('expert-switch').offsetWidth, 'no adapter controls in Wi-Fi mode');
   if (wifiTest) {
     await click('connect');
     const start = win.Date.now();

@@ -450,6 +450,28 @@ int main(void) {
     camera_controller_stop_status(0, true, s_manual_sequence); assert(s_stop_review);
     camera_controller_stop_status(5, false, s_manual_sequence); assert(s_stop_countdown == 5 && !s_stop_review);
     camera_controller_stop_status(0, false, 0); assert(s_stop_countdown == 0);
+    camera_controller_get_state(&state);
+    assert(camera_controller_test_recording(false) == ESP_ERR_INVALID_STATE);
+    maintenance = true;
+    uint32_t bench_sequence = s_manual_sequence;
+    assert(camera_controller_request_recording(false) == ESP_ERR_INVALID_STATE);
+    assert(camera_controller_automate_recording(false, bench_sequence) == ESP_ERR_INVALID_STATE);
+    assert(camera_controller_test_recording(true) == ESP_ERR_INVALID_STATE); /* Already recording. */
+    gopro_state.saving = true;
+    assert(camera_controller_test_recording(false) == ESP_ERR_INVALID_STATE);
+    gopro_state.saving = false;
+    assert(camera_controller_test_recording(false) == ESP_OK && !last_target && !saved_pending);
+    assert(camera_controller_test_recording(false) == ESP_ERR_INVALID_STATE); /* Waiting for camera. */
+    gopro_state.recording = false;
+    gopro_state.snapshot = (camera_snapshot_t){.valid = true, .storage_valid = true, .storage = 2};
+    assert(camera_controller_test_recording(true) == ESP_ERR_INVALID_STATE);
+    gopro_state.snapshot.storage = 0;
+    assert(camera_controller_test_recording(true) == ESP_OK && last_target);
+    assert(s_manual_sequence == bench_sequence && !saved_pending);
+    gopro_state.recording = true;
+    camera_controller_get_state(&state);
+    assert(state.record_result == CAMERA_RECORD_OK);
+    maintenance = false;
     unsigned previous_calls = record_calls;
     assert(camera_controller_automate_recording(false, old_sequence) == ESP_ERR_INVALID_STATE && record_calls == previous_calls);
     gopro_state.recording_valid = false;

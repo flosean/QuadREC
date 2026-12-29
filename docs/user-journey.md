@@ -1,4 +1,4 @@
-# Set up and use QuadREC Flight 1.5.6
+# Set up and use QuadREC Flight 2.0.0
 
 Remove the propellers. Keep the flight controller (FC) disarmed and the camera in view. Start with a charged camera in video mode. Record a short clip on the camera itself to check storage and playback.
 
@@ -15,7 +15,7 @@ Disconnect power. Follow the [pin table for your board](betaflight-setup.md#defa
 ## 2. Install the ESP32 firmware
 
 - **New C3-Zero or C6-LCD** — Connect the ESP32 by USB. Open the [installer](https://flosean.github.io/QuadREC/install.html) in desktop Chrome or Edge, choose **Detect ESP32** and confirm the printed model. Wait for verification and restart. Check the LED or LCD.
-- **Mini R5** — Use the R5 update through FC USB. The device reports the Mini R4 ID. Never select a C3-Zero image.
+- **Mini R5** — Use [Expert mode](../tools/web-configurator/README.md#expert-mode) for first installation via USB–TTL. Use the R5 update through FC USB or the adapter. The device reports the Mini R4 ID. Never select a C3-Zero image.
 - **Already installed** — Continue with Betaflight setup. For manual installation, see [packages and builds](build-and-flash.md).
 
 ## 3. Configure Betaflight
@@ -33,10 +33,11 @@ If USER1 is missing, check [PinioBox assignments](betaflight-setup.md#flight-con
 Wake the target camera and disconnect competing apps or remotes. QuadREC uses one camera at a time and saves a separate target for each protocol. Action 2 is the default.
 
 1. Close serial tools and check that the module has power. Some FCs leave peripherals unpowered over USB. Open the [configurator](https://flosean.github.io/QuadREC/) in desktop Chrome or Edge.
-2. On **Device**, enter the UART number, such as `2` for UART2. Click **Select port and connect** and select the **FC USB port**.
+2. On **Device**, choose the wired UART from the dropdown. For example, choose **UART2** for TX2 and RX2 even if another UART also has MSP enabled. Click **Select FC USB port** and choose the flight controller.
 3. Open **Settings → Camera model or protocol**. If changed, select **Save camera and restart**. Allow the startup scan to finish.
 4. A saved camera reconnects automatically. To pair a new one, put it in pairing mode. Choose **Find cameras**, check its Bluetooth address and click **Pair selected camera**. Follow the prompt below.
-5. Confirm the camera is connected and reports a recording state. Choose **Disconnect**. Remove every FC power supply, including USB, to exit passthrough and restore the switch and OSD.
+5. Confirm the camera is connected. If supported, open **Recording**, click **Start recording**, wait for **Recording**, then click **Stop recording**. Check the camera has finished saving. This tests the camera link. Test the radio separately in step 5 below.
+6. On **Device**, choose **Disconnect**. Remove every FC power supply, including USB, to exit passthrough and restore the switch and OSD.
 
 | Camera | Selection | First connection |
 | --- | --- | --- |

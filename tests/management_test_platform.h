@@ -7,6 +7,7 @@
 #include <bcrypt.h>
 #include "camera/camera_types.h"
 typedef int esp_err_t;
+esp_err_t camera_controller_test_recording(bool recording);
 #define ESP_OK 0
 #define ESP_FAIL -1
 #define ESP_ERR_NO_MEM 0x101

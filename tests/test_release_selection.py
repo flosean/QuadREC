@@ -116,7 +116,7 @@ class Releases(unittest.TestCase):
         self.assertEqual(both, self.build("restore", remote=self.remote))
         self.assertEqual(original, self.build("withdraw"))
 
-    def test_mini_r5_update_only_and_rollback(self):
+    def test_mini_r5_update_and_expert_install_and_rollback(self):
         flight = release(self.root, "v1.5.6", r5_board="r4")
         current = self.build("current", flight)
         both = self.build("combined", flight, self.remote)
@@ -125,10 +125,15 @@ class Releases(unittest.TestCase):
         self.assertEqual(set(boards), {"rotorrec_esp32c3", "rotorrec_esp32c6", "rotorrec_c3_mini_r4"})
         r5 = boards["rotorrec_c3_mini_r4"]
         update = (flight[1] / "QuadREC-1.5.6-r5-update.zip").read_bytes()
-        self.assertEqual(set(r5), {"elf_sha256", "update.zip"})
+        c3 = boards["rotorrec_esp32c3"]
+        self.assertEqual(set(r5), set(c3))
+        self.assertNotEqual(r5["app.bin"]["sha256"], c3["app.bin"]["sha256"])
         self.assertEqual(r5["update.zip"], {"size": len(update), "sha256": sha(update)})
-        self.assertEqual({k: v for k, v in both.items() if "/r5/" in k},
-                         {"firmware/1.5.6/r5/update.zip": update})
+        expected = {"firmware/1.5.6/r5/update.zip": update}
+        for name in ("bootloader.bin", "partitions.bin", "otadata.bin"):
+            self.assertEqual(r5[name], c3[name])
+            expected["firmware/1.5.6/r5/" + name] = both["firmware/1.5.6/c3/" + name]
+        self.assertEqual({k: v for k, v in both.items() if "/r5/" in k}, expected)
         older = self.build("rollback", self.flight, self.remote)
         self.assertFalse(any("/r5/" in k for k in older))
         self.assertEqual({k: v for k, v in both.items() if k.startswith("remote/")},

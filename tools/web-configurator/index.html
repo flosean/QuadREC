@@ -40,15 +40,28 @@
           <h1 id="connection-title">Connect to QuadREC</h1>
           <p id="connection-description">Connect your flight controller via USB. Close Betaflight Configurator and make sure QuadREC has power.</p>
           <div class="connection-row">
-            <label>QuadREC UART<input id="uart" name="uart" autocomplete="off" type="number" inputmode="numeric" min="1" max="20" step="1" placeholder="Auto…" aria-describedby="connection-hint"></label>
-            <button id="connect" class="primary">Select port and connect</button>
+            <label>QuadREC UART<select id="uart" name="uart" autocomplete="off" required aria-describedby="connection-hint"><option value="" selected disabled>Select UART</option></select></label>
+            <button id="connect" class="primary">Select FC USB port</button>
+            <a id="ttl-install" href="install.html?transport=ttl" hidden>Flash blank board →</a>
           </div>
-          <p id="connection-hint" class="hint">Enter 2 for UART2. Leave blank only if one UART has MSP enabled.</p>
+          <p id="connection-hint" class="hint">Choose the UART wired to QuadREC. For TX3 and RX3, select UART3.</p>
         </div>
         <div class="route wired">
           <span><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M2 4h20v13H2zM12 17v3m-5 1h10"/></svg>Computer</span>
           <i class="trace" aria-hidden="true"></i>
           <span><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2l10 19-10-5-10 5Z M12 9v7"/></svg>FC USB</span>
+        </div>
+        <div id="ttl-wiring" hidden>
+          <table>
+            <caption>Setup wiring · Default pins</caption>
+            <thead><tr><th>Board</th><th>To adapter RX</th><th>To adapter TX</th></tr></thead>
+            <tbody>
+              <tr><th>Mini R5</th><td>GPIO21</td><td>GPIO20</td></tr>
+              <tr><th>C3-Zero</th><td>GPIO0</td><td>GPIO1</td></tr>
+              <tr><th>C6-LCD</th><td>GPIO18</td><td>GPIO19</td></tr>
+            </tbody>
+          </table>
+          <p class="hint">Connect GND to GND. First installation uses the chip’s download pins.</p>
         </div>
         <div class="route wireless">
           <span><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M7 2h10q2 0 2 2v16q0 2-2 2H7q-2 0-2-2V4q0-2 2-2M11 18h2"/></svg>Phone</span>
@@ -124,7 +137,7 @@
               <div>
                 <h2>Wiring guide</h2>
                 <div class="pinmap" id="pinmap">
-                  <strong>Flight controller</strong><i></i><strong id="pin-board"></strong>
+                  <strong id="pin-host">Flight controller</strong><i></i><strong id="pin-board"></strong>
                   <span>RX</span><i class="trace reverse" aria-hidden="true"></i><span id="pin-tx"></span>
                   <span>TX</span><i class="trace" aria-hidden="true"></i><span id="pin-rx"></span>
                   <span>GND</span><i aria-hidden="true" class="trace ground"></i><span>GND</span>
@@ -147,7 +160,7 @@
           </details>
           <a href="#recording"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M22 12a10 10 0 11-20 0 10 10 0 0120 0 M16 12a4 4 0 11-8 0 4 4 0 018 0"/></svg><strong>Recording</strong>
             <span class="row-value"><span id="trigger">—</span><small><span id="trigger-info"></span></small></span>
-            <span class="row-action">Edit trigger</span><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5l7 7-7 7"/></svg></a>
+            <span class="row-action">Test &amp; edit</span><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5l7 7-7 7"/></svg></a>
           <a href="#layout" id="osd-link"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M5 6h14q3 0 3 4v5q0 3-3 3h-3l-3-3h-2l-3 3H5q-3 0-3-3v-5q0-4 3-4Z M6 10h3m6 0h3"/></svg><strong>OSD</strong>
             <span class="row-value"><span id="line-count">—</span><small>16 characters per line</small></span>
             <span class="row-action">Edit layout</span><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5l7 7-7 7"/></svg></a>
@@ -163,19 +176,27 @@
     <section id="recording" hidden>
       <div class="section-heading"><h1>Recording</h1><a class="bf-link" href="bf-setup.html" target="_blank" rel="noopener">Betaflight setup</a></div>
       <p class="hint" id="settings-hint"></p>
+      <div id="test-panel" class="card" hidden>
+        <div>
+          <strong id="test-status" role="status"></strong>
+          <p class="hint" id="test-hint"></p>
+          <a href="#firmware-section" id="test-update" hidden>Update firmware</a>
+        </div>
+        <button type="button" id="test-recording" aria-describedby="test-status test-hint" disabled>Start recording</button>
+      </div>
       <fieldset id="settings-controls" disabled><legend class="sr-only">Recording settings</legend>
         <div class="columns">
           <div class="card">
             <h2>Trigger</h2>
             <div class="settings-grid" id="trigger-controls">
               <label>Recording mode<select id="record-mode" name="record-mode" autocomplete="off"><option value="0">USER switch</option><option value="1">ARM · Automatic</option><option value="2">Button</option><option value="3">Combi · ARM + button</option><option value="4">Off · Monitor only</option></select></label>
-              <label>Recording switch<select id="user" name="user" autocomplete="off"><option value="40">USER1</option><option value="41">USER2</option><option value="42">USER3</option><option value="43">USER4</option></select></label>
+              <label><span id="user-label">Recording switch</span><select id="user" name="user" autocomplete="off"><option value="40">USER1</option><option value="41">USER2</option><option value="42">USER3</option><option value="43">USER4</option></select></label>
             </div>
             <p id="mode-hint" class="hint"></p>
             <fieldset id="record-controls" disabled><legend class="sr-only">Automation and warnings</legend>
               <div id="automatic">
-                <p class="hint">While armed, a stop on the camera can lead to another start if automatic recording is still requested. Retries are at least 20 seconds apart. A successful stop with BOOT overrides automatic start until rearming.</p>
                 <label class="check"><input id="auto-record" name="auto-record" autocomplete="off" type="checkbox" checked>Start recording on arm</label>
+                <p class="hint" id="retry-hint">While armed, QuadREC may restart a clip stopped on the camera. Retries are at least 20 seconds apart. Stop with BOOT to override until rearming.</p>
                 <label class="check"><input id="auto-stop" name="auto-stop" autocomplete="off" type="checkbox" checked>Stop recording after disarm</label>
                 <label class="delay">Stop delay after disarm (s)<input id="stop-delay" name="stop-delay" autocomplete="off" type="number" inputmode="numeric" required min="0" max="30" value="5"><small>0–30 seconds. Arming again cancels the countdown.</small></label>
               </div>
@@ -200,7 +221,7 @@
             <a href="#layout" class="next">Edit OSD layout <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5l7 7-7 7"/></svg></a>
           </div>
         </div>
-        <div class="actions"><span class="hint" id="lines-hint"></span><button id="save-settings" class="primary">Save settings and restart</button></div>
+        <div class="actions"><span class="hint" id="lines-hint"></span><span class="hint" id="draft-status" role="status"></span><button type="button" id="undo-settings" hidden>Undo changes</button><button id="save-settings" class="primary">Save settings and restart</button></div>
       </fieldset>
     </section>
     <section id="layout" hidden>
@@ -273,7 +294,7 @@
             <p id="package-error" class="hint" role="status"></p>
             <div class="actions"><button id="flash" class="primary" disabled>Start update</button><button id="cancel" class="danger" disabled>Cancel update</button><span id="progress-text" role="status">Ready</span></div>
             <progress id="progress" value="0" max="100" aria-label="Firmware transfer progress"></progress>
-            <p class="hint">USB updates automatically use compression and 921600 baud when supported. Only QuadREC will be updated. The flight controller firmware stays unchanged. At 100% transfer, wait for verification and restart to finish. Keep this tab in the foreground and your computer awake. Use firmware from trusted sources.</p>
+            <p class="hint"><span id="speed-hint">FC USB updates use compression and 921600 baud when supported. Only QuadREC will be updated.</span> At 100% transfer, wait for verification and restart to finish. Keep this tab in the foreground and your computer awake. Use firmware from trusted sources.</p>
           </details>
           <details id="log-section"><summary><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12h4l3.4-9 5.2 18 3.4-9h4"/></svg>Activity and diagnostics</summary>
             <div id="control-history" hidden>
@@ -294,7 +315,10 @@
         </div>
       </div>
     </section>
-    <footer><span>QuadREC Configurator</span><a id="help-link" href="README.md" target="_blank" rel="noopener">User guide <svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13.5 4H20v6.5M20 4l-9 9"/><path d="M9 5H6a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2v-3"/></svg></a></footer>
+    <footer>
+      <label class="check" id="expert-switch"><input type="checkbox" id="expert" autocomplete="off">Expert mode</label>
+      <span>QuadREC Configurator</span>
+      <a id="help-link" href="README.md" target="_blank" rel="noopener">User guide <svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13.5 4H20v6.5M20 4l-9 9"/><path d="M9 5H6a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2v-3"/></svg></a></footer>
   </main>
 </body>
 </html>

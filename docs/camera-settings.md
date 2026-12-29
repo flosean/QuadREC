@@ -1,6 +1,6 @@
 # Camera settings, OSD and Link Pause
 
-This guide covers QuadREC v1.5.6. The settings and recording controls have passed software tests. The [verification log](verification-status.md) and [recording test plan](recording-completion-plan.md) identify the checks that still require hardware.
+This guide covers QuadREC v2.0.0. The settings and recording controls have passed software tests. The [verification log](verification-status.md) and [recording test plan](recording-completion-plan.md) identify the checks that still require hardware.
 
 ## Save settings
 

@@ -174,6 +174,14 @@ int uart_wait_tx_done(int uart, int ticks) { (void)uart; (void)ticks; return 0; 
 void esp_restart(void) { ++restarts; }
 void camera_controller_get_state(camera_controller_state_t *state) { *state = camera; }
 esp_err_t camera_controller_request_pairing(void) { ++pairs; return ESP_OK; }
+static unsigned test_requests;
+static bool test_target;
+esp_err_t camera_controller_test_recording(bool recording)
+{
+    ++test_requests;
+    test_target = recording;
+    return ESP_OK;
+}
 
 static rr_packet_t request;
 static esp_err_t transact(void)
@@ -841,8 +849,38 @@ static void wake_settings_test(void)
     memset(rs_target, 0, 7);
 }
 
+static void recording_test(void)
+{
+    reset();
+    assert(RR_TEST_RECORDING == 31 && strstr((char *)s_reply.payload + 4, "\"rec_test\":0"));
+    camera = (camera_controller_state_t){.phase = CAMERA_PHASE_READY, .recording_valid = true};
+    command(RR_INFO);
+    assert(transact() == ESP_OK && strstr((char *)s_reply.payload + 4, "\"rec_test\":1"));
+    command(RR_TEST_RECORDING); assert(transact() == ESP_ERR_INVALID_SIZE);
+    command(RR_TEST_RECORDING); request.length = 1; request.payload[0] = 2;
+    assert(transact() == ESP_ERR_INVALID_ARG);
+    wifi_active = true;
+    command(RR_TEST_RECORDING); request.length = 1; request.payload[0] = 1;
+    assert(transact() == ESP_ERR_INVALID_STATE);
+    wifi_active = false; s_committed = true;
+    command(RR_TEST_RECORDING); request.length = 1; assert(transact() == ESP_ERR_INVALID_STATE);
+    s_committed = false; s_settings.link_paused = true;
+    command(RR_TEST_RECORDING); request.length = 1; assert(transact() == ESP_ERR_INVALID_STATE);
+    s_settings.link_paused = false;
+    assert(!test_requests);
+    command(RR_TEST_RECORDING); request.length = 1;
+    assert(transact() == ESP_OK && transact() == ESP_OK && test_requests == 1 && test_target);
+    camera.record_result = CAMERA_RECORD_STARTING;
+    command(RR_REBOOT); assert(transact() == ESP_ERR_INVALID_STATE);
+    camera.record_result = CAMERA_RECORD_OK; camera.recording = true;
+    command(RR_TEST_RECORDING); request.length = 1; request.payload[0] = 0;
+    assert(transact() == ESP_OK && test_requests == 2 && !test_target);
+    assert(!commits && !restarts);
+}
+
 int main(void)
 {
+    recording_test();
     reset();
     assert(RR_SET_UART_DIRECTION == 25 && management_uart_direction() == RR_UART_AUTO);
     command(RR_SET_UART_DIRECTION); assert(transact() == ESP_ERR_INVALID_SIZE);

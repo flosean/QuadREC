@@ -112,10 +112,23 @@ def stage_release(channel, pin, source, root):
         dest = fw / version / "r5"
         dest.mkdir(parents=True)
         (dest / "update.zip").write_bytes(update)
-        manifest["boards"][board.name] = {
+        # Same C3 ROM, DIO settings and layout 1. Share only the three boot
+        # images from the verified C3 USB package, never its application.
+        c3 = BOARDS["c3"]
+        check(board.chip == c3.chip and board.settings == c3.settings and
+              board.partition_table() == c3.partition_table(), "Mini boot layout mismatch")
+        with ZipFile(io.BytesIO(update)) as package:
+            app = entry(package, "app.bin", board.slot)
+        result = {
             "elf_sha256": identity["elf_sha256"],
+            "app.bin": {"size": len(app), "sha256": sha(app),
+                        "md5": hashlib.md5(app, usedforsecurity=False).hexdigest()},
             "update.zip": {"size": len(update), "sha256": sha(update)},
         }
+        for name in ("bootloader.bin", "partitions.bin", "otadata.bin"):
+            result[name] = manifest["boards"][c3.name][name]
+            shutil.copyfile(fw / version / "c3" / name, dest / name)
+        manifest["boards"][board.name] = result
     (fw / "latest.json").write_text(json.dumps(manifest), encoding="utf8")
     (fw / "notices.zip").write_bytes(files[prefix + "notices.zip"])
 

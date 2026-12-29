@@ -5,6 +5,14 @@
 - QuadREC Remote adds a handheld ESP32-S3 controller and a Windows simulator. [Hardware verification](docs/remote-bringup.zh-TW.md) is pending.
 - Flight and Remote share camera protocols. [Separate release selections](config/releases.json) keep the public installer on the approved Flight build.
 
+## [Flight 2.0.0](https://github.com/flosean/QuadREC/releases/tag/v2.0.0) · 2026-12-29
+
+- Choose the wired FC port from UART1–10 even when multiple ports have MSP enabled.
+- Start and stop a test clip from Recording over USB. Check camera feedback and undo unsaved recording settings.
+- Use Expert mode at the bottom left of Device for direct USB–TTL setup and updates. The hosted installer also supports first installation and recovery with manual board selection.
+
+[Downloads](docs/build-and-flash.md#release-packages) · [Verification results](docs/verification-status.md)
+
 ## [Flight 1.5.6](https://github.com/flosean/QuadREC/releases/tag/v1.5.6) · 2026-12-29
 
 - The web configurator compresses USB updates and negotiates up to 921600 baud. Betaflight MSP stays at 115200.

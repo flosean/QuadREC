@@ -1,6 +1,6 @@
 # QuadREC Configurator
 
-Open the [configurator](https://flosean.github.io/QuadREC/) in desktop Chrome or Edge. For offline use, extract the [Flight 1.5.6 desktop ZIP](https://github.com/flosean/QuadREC/releases/download/v1.5.6/QuadREC-1.5.6-configurator.zip) and open `index.html`. Keep `bf-setup.html` beside it. The desktop ZIP cannot be flashed to a module.
+Open the [configurator](https://flosean.github.io/QuadREC/) in desktop Chrome or Edge. For offline use, extract the [Flight 2.0.0 desktop ZIP](https://github.com/flosean/QuadREC/releases/download/v2.0.0/QuadREC-2.0.0-configurator.zip) and open `index.html`. Keep `bf-setup.html` beside it. The desktop ZIP cannot be flashed to a module.
 
 | Task | Connection |
 | --- | --- |
@@ -9,12 +9,29 @@ Open the [configurator](https://flosean.github.io/QuadREC/) in desktop Chrome or
 | [Change settings on a phone](#use-wi-fi-on-a-phone) | Module Wi-Fi |
 | [Identify an AUX switch](#find-the-recording-switch) or [position OSD messages](#position-the-betaflight-osd) | FC USB outside passthrough |
 
+## Expert mode
+
+On the Device page, select **Expert mode** at the bottom left to work without the flight controller. Remove propellers, disconnect the flight battery and isolate the FC from the module. With power off, connect a 3.3 V USB–TTL adapter and common ground. Use a separate regulated supply rated for the board. Leave the adapter’s VCC, DTR and RTS disconnected.
+
+| Board | Setup and updates · board TX / RX | First installation · board TX / RX |
+| --- | --- | --- |
+| Mini R5 · 4 MB | GPIO21 / GPIO20 | GPIO21 / GPIO20 |
+| C3-Zero · 4 MB | GPIO0 / GPIO1 | GPIO21 / GPIO20 |
+| C6-LCD · 8 MB | GPIO18 / GPIO19 | GPIO16 / GPIO17 |
+
+Connect board TX to adapter RX and board RX to adapter TX. The setup column assumes default UART direction. Download pins are fixed.
+
+- **Running QuadREC** — Start with BOOT released. Choose **Connect to board** and select the adapter. Open **Tools** to update over the same 115200 baud connection. The current offline build supports direct settings and local ZIP updates.
+- **Blank board or recovery** — On the hosted site, choose **Flash blank board**. Select the physical model. Hold BOOT while resetting or powering up, release BOOT and select the adapter. Check the label before confirming installation. Both C3 boards report the same chip and capacity. After verification, turn off power, switch to the setup pins and start with BOOT released.
+
+See Espressif’s [serial wiring](https://docs.espressif.com/projects/esptool/en/latest/esp32c3/esptool/serial-connection.html) and [manual download mode](https://docs.espressif.com/projects/esptool/en/latest/esp32c3/advanced-topics/boot-mode-selection.html).
+
 ## Connect over USB
 
 Remove the propellers, disarm the FC and wait for the camera to finish saving. Enable MSP at 115200 on the wired UART in Betaflight Configurator, then close it and any serial monitors. Check module power. Some FCs leave peripherals unpowered over USB.
 
-1. On **Device**, enter **QuadREC UART**, such as `2` for UART2. Leave it blank only if one eligible hardware UART has MSP enabled.
-2. Choose **Select port and connect** and select the **FC USB port**. This starts serial passthrough. The radio switch and OSD updates pause.
+1. On **Device**, choose the **QuadREC UART** wired to the module from UART1–10. For TX2 and RX2, choose **UART2**. Other MSP ports can stay enabled.
+2. Choose **Select FC USB port** and select the flight controller. This starts serial passthrough. The radio switch and OSD updates pause.
 3. Open **Settings → Camera model or protocol**. If you change it, choose **Save camera and restart** and wait for verification.
 4. Allow a saved camera to reconnect. To pair a new one, put it in pairing mode and choose **Find cameras**. Check its Bluetooth address, click **Pair selected camera** and approve on the camera. The [scan list](../../docs/passthrough.md#choose-a-specific-camera) expires after 60 seconds.
 5. Save each changed page. Choose **Disconnect**, then remove **all FC power**, including USB. Restart with the recording switch low and check a clip on the camera.
@@ -26,6 +43,10 @@ If the same FC is still powered and forwarding the same UART, select **Already i
 Switching pages and **Refresh status** preserve drafts. Reconnecting, resetting or installing firmware reloads all fields. If pairing reports a storage error, restart and verify which camera reconnects.
 
 ## Set recording controls and OSD text
+
+To test the camera over FC USB or USB–TTL, open **Recording**. Select **Start recording**, wait for the camera to confirm **Recording**, then select **Stop recording**. Wait for **Standby** and check the clip on the camera. Disconnecting does not stop a clip. Wi-Fi pauses Bluetooth. Flight 1.5.6 and older lack this test command.
+
+The test uses the running camera settings. It leaves drafts untouched and skips the radio trigger and stop delay. **Undo changes** restores the saved Recording fields. After setup, power-cycle the FC and test the radio and OSD separately.
 
 In **Recording**, select USER switch, ARM, Button, Combi or Off. Match the USER range in Betaflight when required. ARM and Combi allow independent start and stop settings and a 0–30 second stop delay. Choose **Save settings and restart**. See [recording modes](../../docs/camera-settings.md#recording-modes).
 
@@ -66,7 +87,7 @@ Keep **Device → Module → Wiring guide** on **Auto** unless cold-start detect
 Save any drafts and keep power connected through verification. Use the package for the detected board.
 
 - **Online** — Connect through FC USB and open **Tools → Update QuadREC firmware**. Check the board and version, then select **Update to v…** when available.
-- **Mini R5** — The Mini R4 ID is expected. For the matching published build, choose **Reinstall v1.5.6**. The Mini uses an update ZIP only.
+- **Mini R5** — The Mini R4 ID is expected. For the matching published build, choose **Reinstall v2.0.0**. Use the R5 package for local updates.
 - **Local ZIP** — Verify the [update package](../../docs/build-and-flash.md#release-packages) against `SHA256SUMS.txt`. Keep it zipped. Select **Install local update** online or **Start update** in the offline or Wi-Fi configurator.
 
 Leave Betaflight MSP at **115200**. The web configurator compresses USB transfers and switches to 921600 baud when supported. For a fixed-speed uncompressed transfer, enable **Use standard USB updates** under **Wiring and reconnection help** (**First installation or reconnecting?** offline) before connecting.
