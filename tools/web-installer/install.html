@@ -23,12 +23,16 @@
         <div class="notice warning">Disconnect the flight controller and flight battery. Wire with power off. Use 3.3 V logic, common ground and a separate regulated board supply. Leave adapter VCC, DTR and RTS disconnected.</div>
         <ol>
           <li id="rom-pins"></li>
-          <li>Hold BOOT, power on or tap RESET, then release BOOT.</li>
-          <li>Select the USB–TTL adapter port. Close other serial tools first.</li>
+          <li>Close other serial tools and select the adapter below. Keep it plugged in.</li>
+          <li>Hold BOOT while powering on the board or tapping RESET, then release BOOT.</li>
         </ol>
       </div>
     </div>
-    <div id="detect-row" class="actions"><button class="primary" id="detect" disabled>Detect ESP32</button></div>
+    <div id="detect-row" class="actions">
+      <button class="primary" id="reuse" hidden>Use same adapter</button>
+      <button class="primary" id="detect" disabled>Detect ESP32</button>
+      <button id="cancel-wait" hidden>Cancel</button>
+    </div>
     <div id="detected" hidden>
       <div class="stats">
         <div><small>Chip</small><strong id="chip"></strong></div>
@@ -40,6 +44,7 @@
       <div class="actions"><button class="primary" id="install" disabled>Install firmware</button><button id="cancel-install">Cancel</button></div>
     </div>
     <progress id="progress" max="100" value="0" hidden aria-label="Installation progress"></progress>
+    <p class="hint" id="transfer" hidden></p>
     <p id="status" role="status">Use desktop Chrome or Edge with Web Serial enabled.</p>
     <a href="./" class="next" id="finish" hidden>Set up via flight controller USB →</a>
     <details><summary>Board not detected?</summary>

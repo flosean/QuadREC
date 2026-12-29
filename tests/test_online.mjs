@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
 import { boards, updateBoards, compareVersion, latestRelease, getUpdate } from '../tools/web-installer/release.mjs';
-import { detectBoard, prepareInstall, writeInstall } from '../tools/web-installer/flash.mjs';
+import { detectBoard, prepareInstall, writeInstall, waitForBoot, tryFastBaud } from '../tools/web-installer/flash.mjs';
 import { Client } from '../tools/web-configurator/protocol.mjs';
 
 function mockLoader(board) {
@@ -18,9 +18,12 @@ function mockLoader(board) {
     async runStub() { this.IS_STUB = true; },
     async detectFlashSize() { return board.size; },
     writes: [],
-    async writeFlash({ eraseAll, flashSize, fileArray }) {
+    async writeFlash({ eraseAll, flashSize, fileArray, reportProgress }) {
       assert.equal(eraseAll, false);
       assert.equal(flashSize, 'keep');
+      reportProgress(0, 0, 4096);
+      reportProgress(0, 1024, 4096);
+      reportProgress(0, 4096, 4096);
       this.writes.push(...fileArray);
     },
     async flashMd5sum(address, length) {
@@ -69,6 +72,40 @@ test('TTL requires an explicit compatible board, manual boot and matching capaci
   }
   assert.equal(await detectBoard(c3), boards[0]);
   assert.equal(c3.mode, 'default_reset');
+});
+
+test('TTL waits through normal boot, handles split logs and resumes on ROM sync', async () => {
+  const messages = ['invalid hea', 'der: 0xffffffff', 'SPI_FAST_FLASH_BOOT', 'waiting for download'];
+  const transport = { peek: () => new TextEncoder().encode(messages.shift()) };
+  const hints = [];
+  const result = await waitForBoot(transport, async () => {
+    if (messages.length) throw new Error('Invalid head of packet (0x6E)');
+    return 'ROM';
+  }, new AbortController().signal, hint => hints.push(hint));
+  assert.equal(result, 'ROM');
+  assert.deepEqual(hints, ['normal', 'download']);
+});
+
+test('TTL stops on cancel or failed serial write', async () => {
+  const controller = new AbortController();
+  const transport = { peek: () => new Uint8Array() };
+  const error = async () => { throw new Error('Serial port closed'); };
+  await assert.rejects(waitForBoot(transport, error, controller.signal, assert.fail), /Serial port closed/);
+  const pending = waitForBoot(transport, assert.fail, controller.signal, assert.fail);
+  controller.abort();
+  await assert.rejects(pending, { name: 'AbortError' });
+});
+
+test('TTL fast mode requires a live stub, 921600 baud and verified capacity before writing', async () => {
+  const board = boards[0], signal = new AbortController().signal;
+  const loader = { ...mockLoader(board), transport: { baudrate: 921600 }, IS_STUB: true, async changeBaud() {} };
+  assert.equal(await tryFastBaud(loader, board, signal), true);
+  for (const changes of [{ IS_STUB: false }, { transport: { baudrate: 115200 } },
+    { changeBaud: async () => { throw new Error('Unsupported speed'); } },
+    { detectFlashSize: async () => '8MB' }]) {
+    assert.equal(await tryFastBaud({ ...loader, ...changes }, board, signal), false);
+  }
+  assert.deepEqual(loader.writes, []);
 });
 
 test('reject changed device state before the automatic update begins', async () => {
@@ -133,8 +170,11 @@ for (const board of boards) {
     assert.equal(pkg.metadata.elf_sha256, release.boards[board.id].elf_sha256);
     const files = await prepareInstall(board, release);
     assert.deepEqual(loader.writes, []);
-    const progress = [];
-    await writeInstall(loader, board, files, n => progress.push(n));
+    const progress = [], details = [];
+    await writeInstall(loader, board, files, (n, detail) => { progress.push(n); details.push(detail); });
+    assert.ok(details.some(d => /KiB\/s.*s left to transfer/.test(d)));
+    assert.equal(details.at(-2), 'Verifying app.bin');
+    assert.deepEqual(progress, [...progress].sort((a, b) => a - b));
     assert.deepEqual(loader.writes.map(f => f.address), [0, 0x8000, 0xf000, 0x20000]);
     assert.equal(progress.at(-1), 100);
     assert.deepEqual(loader.writes.at(-1).data, pkg.image);

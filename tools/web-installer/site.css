@@ -8,6 +8,8 @@
 #install-page .check input::before { display: none }
 #install-page details { margin-top: 24px }
 #install-page #progress { margin-top: 18px }
+#install-page #transfer { font-variant-numeric: tabular-nums; margin: 6px 0 }
+#install-page:has(#cancel-wait:not([hidden])) #status { color: var(--ink); font-weight: 550 }
 @media(max-width: 480px) {
   #detected .stats { grid-template-columns: 1fr 1fr }
   #detected .stats > div:last-child { grid-column: 1/-1 }

@@ -22,7 +22,9 @@ On the Device page, select **Expert mode** at the bottom left to work without th
 Connect board TX to adapter RX and board RX to adapter TX. The setup column assumes default UART direction. Download pins are fixed.
 
 - **Running QuadREC** — Start with BOOT released. Choose **Connect to board** and select the adapter. Open **Tools** to update over the same 115200 baud connection. The current offline build supports direct settings and local ZIP updates.
-- **Blank board or recovery** — On the hosted site, choose **Flash blank board**. Select the physical model. Hold BOOT while resetting or powering up, release BOOT and select the adapter. Check the label before confirming installation. Both C3 boards report the same chip and capacity. After verification, turn off power, switch to the setup pins and start with BOOT released.
+- **Blank board or recovery** — On the hosted site, choose **Flash blank board**. Select the physical model and adapter. Keep the adapter plugged in. Hold BOOT while resetting or powering up the board, then release BOOT. Check the label before confirming installation. Both C3 boards report the same chip and capacity. After verification, turn off power, switch to the setup pins and start with BOOT released.
+
+The installer connects at 115200 baud and tests 921600 before writing. If the speed test fails, it returns to 115200. Repeat the BOOT sequence if prompted. The progress bar shows compressed transfer speed and estimated transfer time. Wait for verification to finish. If a fast write fails, choose **Retry at 115200 baud** and confirm again. For another board, check the model and choose **Use same adapter**.
 
 See Espressif’s [serial wiring](https://docs.espressif.com/projects/esptool/en/latest/esp32c3/esptool/serial-connection.html) and [manual download mode](https://docs.espressif.com/projects/esptool/en/latest/esp32c3/advanced-topics/boot-mode-selection.html).
 
