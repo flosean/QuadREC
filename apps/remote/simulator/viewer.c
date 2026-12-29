@@ -18,19 +18,27 @@ static BITMAPINFO info;
 
 /* The headless test captures the same framebuffer the window presents.
  * Write only in the test working directory, never during normal use. */
-bool sim_capture(const char *name)
+static bool screenshot(const char *name, int w, int h, const void *data)
 {
-    lv_refr_now(NULL);
+    BITMAPINFOHEADER image = info.bmiHeader;
+    image.biWidth = w;
+    image.biHeight = -h;
+    DWORD size = (DWORD)(w*h*4);
     BITMAPFILEHEADER header = {0};
     header.bfType = 0x4d42;
     header.bfOffBits = sizeof(header) + sizeof(BITMAPINFOHEADER);
-    header.bfSize = header.bfOffBits + sizeof(pixels);
+    header.bfSize = header.bfOffBits + size;
     FILE *file = fopen(name, "wb");
     if (!file) return false;
     bool ok = fwrite(&header, sizeof(header), 1, file) &&
-              fwrite(&info.bmiHeader, sizeof(info.bmiHeader), 1, file) &&
-              fwrite(pixels, sizeof(pixels), 1, file);
+              fwrite(&image, sizeof(image), 1, file) && fwrite(data, size, 1, file);
     return fclose(file) == 0 && ok;
+}
+
+bool sim_capture(const char *name)
+{
+    lv_refr_now(NULL);
+    return screenshot(name, SIDE, SIDE, pixels);
 }
 
 static void flush(lv_display_t *display, const lv_area_t *area, uint8_t *data)
@@ -78,25 +86,64 @@ static void paint(HDC dc)
     panel(d, 0, 0, WIDTH + 1, HEIGHT + 1, 0, backdrop, NULL, NULL);
     SetTextColor(d, RGB(236,239,242));
     panel(d, 12, 17, 210, 50, 1, backdrop, title, L"QuadREC   /   模擬");
-    panel(d, 228, 18, 92, 48, 22, RGB(48,53,60), body, L"熄屏");
+    panel(d, 228, 18, 92, 48, 22, RGB(48,53,60), body, sim_scene()->asleep ? L"喚醒 S" : L"熄屏 S");
     panel(d, 332, 18, 165, 48, 22, pressing ? RGB(156,32,22) : RGB(223,49,38), bold, L"REC   空白鍵");
     panel(d, LEFT - 5, TOP - 5, SIDE + 10, SIDE + 10, 112, RGB(60,64,69), NULL, NULL);
     HRGN clip = CreateRoundRectRgn(LEFT, TOP, LEFT + SIDE + 1, TOP + SIDE + 1, 105, 105);
     SelectClipRgn(d, clip);
     if (sim_scene()->asleep) PatBlt(d, LEFT, TOP, SIDE, SIDE, BLACKNESS);
-    else SetDIBitsToDevice(d, LEFT, TOP, SIDE, SIDE, 0, 0, 0, SIDE, pixels, &info, DIB_RGB_COLORS);
+    else {
+        /* Relative brightness preview only. Never change monitor settings. */
+        static uint32_t dimmed[SIDE * SIDE];
+        uint32_t level = sim_scene()->brightness;
+        const void *source = pixels;
+        if (level && level != 70) {
+            unsigned scale = level == 100 ? 116 : level == 40 ? 72 : 46;
+            for (unsigned i = 0; i < SIDE*SIDE; ++i) {
+                uint32_t rgb = 0;
+                for (unsigned shift = 0; shift < 24; shift += 8) {
+                    unsigned value = ((pixels[i] >> shift) & 255) * scale / 100;
+                    rgb |= (value > 255 ? 255 : value) << shift;
+                }
+                dimmed[i] = rgb;
+            }
+            source = dimmed;
+        }
+        SetDIBitsToDevice(d, LEFT, TOP, SIDE, SIDE, 0, 0, 0, SIDE, source, &info, DIB_RGB_COLORS);
+    }
     SelectClipRgn(d, NULL);
     DeleteObject(clip);
-    for (int i = 0; i < 3; ++i) {
-        const wchar_t *names[] = {L"機身快門  C", L"模擬斷線  D", L"儲存滿  F"};
-        panel(d, 20 + 163 * i, 586, 154, 48, 18, RGB(40,45,51), body, names[i]);
+    for (int i = 0; i < 6; ++i) {
+        const wchar_t *names[] = {L"機身快門  C", L"模擬斷線  D", L"儲存滿  F",
+                                  L"拍照／影片  P", L"空白名單  N", L"模擬重啟  R"};
+        panel(d, 20 + 163 * (i%3), 580 + 46 * (i/3), 154, 39, 18, RGB(40,45,51), body, names[i]);
     }
     SetTextColor(d, RGB(164,175,187));
-    panel(d, 0, 644, WIDTH, 35, 1, backdrop, body, L"相機資料為模擬，關閉後不保留設定");
+    panel(d, 0, 668, WIDTH, 33, 1, backdrop, body, L"相機資料為模擬，關閉視窗後不保留設定");
     BitBlt(dc, 0, 0, WIDTH, HEIGHT, d, 0, 0, SRCCOPY);
     SelectObject(d, prev);
     DeleteObject(b);
     DeleteDC(d);
+}
+
+bool sim_preview(const char *name)
+{
+    lv_refr_now(NULL);
+    HDC dc = CreateCompatibleDC(NULL);
+    BITMAPINFO layout = info;
+    layout.bmiHeader.biWidth = WIDTH;
+    layout.bmiHeader.biHeight = -HEIGHT;
+    void *data = NULL;
+    HBITMAP canvas = CreateDIBSection(dc, &layout, DIB_RGB_COLORS, &data, NULL, 0);
+    if (!canvas) { DeleteDC(dc); return false; }
+    HGDIOBJ old = SelectObject(dc, canvas);
+    paint(dc);
+    GdiFlush();
+    bool ok = screenshot(name, WIDTH, HEIGHT, data);
+    SelectObject(dc, old);
+    DeleteObject(canvas);
+    DeleteDC(dc);
+    return ok;
 }
 
 static void release_key(void)
@@ -119,7 +166,9 @@ static LRESULT CALLBACK handler(HWND h, UINT msg, WPARAM w, LPARAM l)
             pressing = true;
             sim_key(true);
         } else if (y >= 18 && y < 66 && x >= 228 && x < 320) sim_event('S');
-        else if (y >= 586 && y < 634 && x >= 20 && x < 500) sim_event("CDF"[(x - 20) / 163]);
+        else if (x >= 20 && x < 500 && (x - 20) % 163 < 154 &&
+                 y >= 580 && y < 665 && (y - 580) % 46 < 39)
+            sim_event("CDFPNR"[(x - 20) / 163 + 3 * ((y - 580) / 46)]);
         InvalidateRect(h, NULL, FALSE);
         return 0;
     case WM_MOUSEMOVE:
@@ -185,10 +234,10 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE previous, PWSTR args, int show
     info.bmiHeader.biPlanes = 1;
     info.bmiHeader.biBitCount = 32;
     info.bmiHeader.biCompression = BI_RGB;
-    if (!wcscmp(args, L"--check")) return sim_check();
     title = make_font(21, FW_BOLD);
     body = make_font(17, FW_MEDIUM);
     bold = make_font(19, FW_BOLD);
+    if (!wcscmp(args, L"--check")) return sim_check();
     WNDCLASSW wc = {.lpfnWndProc = handler, .hInstance = instance, .hCursor = LoadCursorW(NULL, IDC_ARROW),
                     .lpszClassName = L"QuadRECRemoteSim"};
     if (!RegisterClassW(&wc)) return 3;

@@ -7,7 +7,8 @@ static remote_app_t app;
 static remote_scene_t scene;
 static uint32_t now;
 static remote_key_t button;
-static bool key;
+static bool key, pulse;
+static uint32_t pressed;
 static uint32_t millis(void) { return now; }
 
 static const remote_peer_t sample[] = {
@@ -18,7 +19,7 @@ static const remote_peer_t sample[] = {
     {CAMERA_PROTOCOL_DJI_NANO,    {0x02, 0, 0, 5, 0x55, 0x82}, 1},
 };
 static struct {
-    bool recording, saving, full;
+    bool recording, saving, full, photo;
     uint32_t changed;
     uint32_t preset, fps, stabilizer;
 } device[5];
@@ -81,6 +82,11 @@ static void report(void)
     };
     camera_snapshot_t *v = &c.snapshot;
     v->valid = v->mode_valid = v->video_mode = v->parameters_valid = true;
+    if (device[camera].photo) {
+        v->photo_mode = true;
+        v->video_mode = v->parameters_valid = false;
+        c.recording_valid = active.peer.protocol == CAMERA_PROTOCOL_DJI_ACTION2;
+    }
     v->battery = (uint8_t)(86 - camera * 5);
     v->remain_capacity_valid = v->remain_time_valid = true;
     v->remain_capacity = device[camera].full ? 0 : 18420;
@@ -90,7 +96,8 @@ static void report(void)
     c.warnings = camera_storage_warnings(c.protocol, v);
     if (v->storage == 1) c.warnings |= CAMERA_WARN_STORAGE_FULL;
     const char *size = camera == 1 && device[camera].preset == 41 ? "5.3K" : "4K";
-    snprintf(v->parameters, sizeof(v->parameters), "%s%u  16:9", size, (unsigned)device[camera].fps);
+    if (v->parameters_valid)
+        snprintf(v->parameters, sizeof(v->parameters), "%s %u  16:9", size, (unsigned)device[camera].fps);
     v->record_time = (now - device[camera].changed) / 1000;
     v->record_time_valid = c.recording;
     bool first = !app.verified;
@@ -107,6 +114,8 @@ static void report(void)
 static void process(void)
 {
     uint32_t elapsed = now - began;
+    if (busy && job.type == JOB_CONNECT && job.link.peer.protocol == CAMERA_PROTOCOL_DJI_NANO && elapsed >= 120)
+        app.session.state.pairing_code = 4321;
     if (busy && job.type == JOB_SCAN && elapsed >= 900) {
         remote_scan_t list = {0};
         for (unsigned i = 0; i < 5; ++i)
@@ -127,6 +136,7 @@ static void process(void)
         }
         if (elapsed >= 600) {
             busy = false;
+            if (job.ticket.start && job.auto_video) device[camera].photo = false;
             device[camera].recording = job.ticket.start;
             device[camera].saving = !job.ticket.start;
             device[camera].changed = now;
@@ -143,6 +153,7 @@ static void process(void)
         busy = false;
         dirty = true;
     } else if (busy && job.type == JOB_CLOSE && elapsed >= 250) {
+        if (connected && dirty) report();
         busy = connected = false;
         remote_lost(&app, job.link, now);
     }
@@ -152,6 +163,15 @@ static void process(void)
         dirty = true;
     }
     if (dirty || now - reported >= 250) report();
+}
+
+static void boot(remote_book_t book)
+{
+    busy = connected = dirty = key = pulse = false;
+    button = (remote_key_t){0};
+    remote_app_init(&app, book, save_book, post, now);
+    drawn = now - 50;
+    sim_tick(now);
 }
 
 void sim_init(void)
@@ -166,15 +186,15 @@ void sim_init(void)
     book.entries[1].alias = 1;
     book.entries[2].alias = 2;
     remote_remember(&book, sample[0]);
-    remote_app_init(&app, book, save_book, post, now);
-    sim_tick(0);
+    boot(book);
 }
 
 void sim_tick(uint32_t ms)
 {
     now = ms;
     process();
-    if (remote_key_sample(&button, key, now)) remote_record(&app, now);
+    if (remote_key_sample(&button, key || pulse, now)) remote_record(&app, now);
+    if (pulse && now - pressed >= 40) pulse = false;
     remote_tick(&app, now);
     if (!now || now - drawn >= 40 || scene.revision != app.revision || scene.asleep != app.screen.asleep) {
         remote_scene(&scene, &app, now, 78);
@@ -184,19 +204,34 @@ void sim_tick(uint32_t ms)
     lv_timer_handler();
 }
 
-void sim_key(bool down) { key = down; }
+void sim_key(bool down)
+{
+    /* A quick click can fit between two Windows timer messages. Keep it
+     * for one debounce window, without changing the physical key driver. */
+    if (down && !key) {
+        pulse = true;
+        pressed = now;
+        remote_key_sample(&button, true, now);
+    }
+    key = down;
+}
 void sim_pointer(bool down, int x, int y) { remote_pointer(&app, &scene, down, x, y, now); }
 const remote_scene_t *sim_scene(void) { return &scene; }
 
 void sim_event(int event)
 {
-    if (event == 'S') {
+    if (event == 'N') boot(remote_defaults());
+    else if (event == 'R') boot(app.book);
+    else if (event == 'S') {
         if (app.screen.asleep) remote_screen_wake(&app.screen, now);
         else app.screen.asleep = true;
     } else if (event == 'D' && connected) {
         connected = busy = false;
         remote_lost(&app, active, now);
-    } else if (event == 'C' && connected && !device[camera].saving &&
+    } else if (event == 'P' && connected && !busy && !device[camera].recording && !device[camera].saving) {
+        device[camera].photo = !device[camera].photo;
+        dirty = true;
+    } else if (event == 'C' && connected && !device[camera].saving && !device[camera].photo &&
                (!device[camera].full || device[camera].recording)) {
         device[camera].recording = !device[camera].recording;
         device[camera].saving = !device[camera].recording;
@@ -236,6 +271,7 @@ int sim_check(void)
     advance(1400);
     CHECK(app.verified && app.page == PAGE_HOME);
     CHECK(sim_capture("standby.bmp"));
+    CHECK(sim_preview("preview.bmp"));
     tap(300, 408);
     CHECK(app.page == PAGE_SETTINGS);
     CHECK(sim_capture("settings.bmp"));
@@ -243,9 +279,10 @@ int sim_check(void)
     CHECK(app.page == PAGE_HOME);
     press();
     CHECK(!remote_confirmed(&app.session, now));
-    advance(1000);
+    advance(12600);
     CHECK(remote_confirmed(&app.session, now));
     CHECK(sim_capture("recording.bmp"));
+    CHECK(sim_preview("preview-recording.bmp"));
     press();
     advance(750);
     CHECK(app.session.state.saving);
@@ -280,5 +317,115 @@ int sim_check(void)
     tap(240, 300);
     advance(1500);
     CHECK(app.verified && app.book.last == 1);
+    sim_event('P');
+    advance(150);
+    press();
+    CHECK(!busy && !device[1].recording && app.session.state.snapshot.photo_mode);
+    sim_event('P');
+    advance(2300);
+    tap(82, 402);
+    tap(334, 310);
+    CHECK(app.page == PAGE_LOCAL);
+    CHECK(sim_capture("local.bmp"));
+    tap(232, 115);
+    CHECK(app.book.brightness == 100);
+    tap(232, 115);
+    CHECK(app.book.brightness == 15 && sim_preview("dimmed.bmp"));
+    tap(232, 115);
+    tap(232, 115);
+    CHECK(app.book.brightness == 70);
+    tap(330, 310);
+    CHECK(app.page == PAGE_TEST);
+    for (int i = 0; i < 9; ++i) tap(72 + (i%3)*166, 65 + (i/3)*120);
+    press();
+    CHECK(app.test_keys == 1 && app.test_points == 511 && !busy);
+    CHECK(sim_capture("diagnostics.bmp"));
+    tap(210, 410);
+    tap(95, 310);
+    CHECK(app.locked && app.page == PAGE_HOME);
+    sim_event('S');
+    advance(90);
+    CHECK(scene.asleep);
+    tap(315, 405);
+    CHECK(!scene.asleep && app.page == PAGE_HOME && app.locked);
+    sim_event('S');
+    advance(90);
+    sim_key(true);
+    sim_key(false);
+    advance(850);
+    CHECK(app.locked && !scene.asleep && remote_confirmed(&app.session, now));
+    CHECK(sim_capture("locked.bmp"));
+    press();
+    advance(1850);
+    sim_pointer(true, 260, 403);
+    advance(1500);
+    sim_pointer(false, 260, 403);
+    advance(90);
+    CHECK(!app.locked && !device[1].recording);
+    sim_event('F');
+    advance(200);
+    CHECK(sim_capture("storage.bmp"));
+    press();
+    CHECK(!busy && !device[1].recording);
+    sim_event('F');
+    advance(2300);
+    tap(325, 405);
+    CHECK(app.page == PAGE_SETTINGS);
+    sim_event('C');
+    advance(250);
+    CHECK(app.page == PAGE_HOME && remote_confirmed(&app.session, now));
+    sim_event('D');
+    advance(90);
+    CHECK(app.page == PAGE_OFFLINE && app.session.uncertain);
+    CHECK(sim_capture("uncertain.bmp"));
+    tap(224, 310);
+    advance(1200);
+    CHECK(remote_confirmed(&app.session, now));
+    press();
+    advance(1800);
+    CHECK(!device[1].recording);
+    sim_event('N');
+    advance(140);
+    CHECK(!app.book.count && !app.verified);
+    CHECK(sim_capture("first.bmp"));
+    tap(207, 310);
+    advance(1100);
+    CHECK(app.page == PAGE_SCAN && app.found.count == 5);
+    CHECK(sim_capture("scan.bmp"));
+    tap(340, 310);
+    tap(340, 310);
+    tap(219, 110);
+    advance(200);
+    CHECK(app.page == PAGE_PAIR && app.session.state.pairing_code == 4321);
+    CHECK(sim_capture("pair.bmp"));
+    press();
+    CHECK(!app.verified && !app.book.count);
+    advance(900);
+    CHECK(app.verified && app.book.count == 1 && camera == 4 && !device[4].recording);
+    sim_event('R');
+    advance(1100);
+    CHECK(app.verified && camera == 4 && app.book.count == 1);
+    tap(92, 403);
+    tap(106, 310);
+    advance(1400);
+    tap(162, 112);
+    advance(1200);
+    CHECK(camera == 0 && app.book.count == 2);
+    sim_event('P');
+    advance(200);
+    CHECK(sim_capture("photo.bmp"));
+    press();
+    CHECK(!busy && device[0].photo);
+    advance(2250);
+    tap(310, 410);
+    tap(215, 215);
+    tap(215, 405);
+    advance(300);
+    press();
+    advance(800);
+    CHECK(!device[0].photo && remote_confirmed(&app.session, now));
+    press();
+    advance(1900);
+    CHECK(!device[0].recording && !device[0].saving);
     return 0;
 }
