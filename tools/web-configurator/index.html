@@ -63,6 +63,7 @@
         </details>
         <details id="first-use"><summary><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M12 6.5C9.6 4.7 6.2 4.1 2 5v13c4.2-.9 7.6-.3 10 1.5 2.4-1.8 5.8-2.4 10-1.5V5c-4.2-.9-7.6-.3-10 1.5Zm0 0v13"/></svg>First installation or reconnecting?</summary>
           <label class="check"><input id="direct" name="direct" autocomplete="off" type="checkbox"><span>Already in passthrough mode<small>Use only if the same FC stayed powered after a previous connection.</small></span></label>
+          <label class="check"><input id="standard-ota" autocomplete="off" type="checkbox"><span>Use standard USB updates<small>Keep 115200 baud and skip compression if your flight controller has trouble switching speeds.</small></span></label>
           <ol><li>New boards and version 1.0 need a full dual-slot installation via ESP USB. With power off, cross TX and RX and connect ground and power.</li>
             <li>In Betaflight, enable MSP at 115200 on the wired UART. Assign USER1 to a two-position switch for the default mode. Place Custom Messages 1 and 2 in the OSD.</li>
             <li>After setup, remove all FC power including USB. On restart, keep the switch low, check live OSD and verify start and stop on the camera. Wait for the file to finish saving.</li></ol>
@@ -272,7 +273,7 @@
             <p id="package-error" class="hint" role="status"></p>
             <div class="actions"><button id="flash" class="primary" disabled>Start update</button><button id="cancel" class="danger" disabled>Cancel update</button><span id="progress-text" role="status">Ready</span></div>
             <progress id="progress" value="0" max="100" aria-label="Firmware transfer progress"></progress>
-            <p class="hint">Only QuadREC will be updated. The flight controller firmware stays unchanged. At 100% transfer, wait for verification and restart to finish. Keep this tab in the foreground and your computer awake. Use firmware from trusted sources.</p>
+            <p class="hint">USB updates automatically use compression and 921600 baud when supported. Only QuadREC will be updated. The flight controller firmware stays unchanged. At 100% transfer, wait for verification and restart to finish. Keep this tab in the foreground and your computer awake. Use firmware from trusted sources.</p>
           </details>
           <details id="log-section"><summary><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12h4l3.4-9 5.2 18 3.4-9h4"/></svg>Activity and diagnostics</summary>
             <div id="control-history" hidden>

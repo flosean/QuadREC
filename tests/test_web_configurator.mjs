@@ -1,7 +1,7 @@
 import test from 'node:test';
 import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
-import { deflateRawSync } from 'node:zlib';
+import { deflateRawSync, inflateSync } from 'node:zlib';
 import { Client, CMD, Parser, TimeoutError, crc32, decodeSettings, decodeControl, encodeControl, encodeLayout, decodeLayout, encode, encodeSettings, enterPassthrough, imageMetadata, loadPackage, selectUart, u32 } from '../tools/web-configurator/protocol.mjs';
 import { SerialTransport } from '../tools/web-configurator/serial.mjs';
 import { HttpTransport } from '../tools/web-configurator/http.mjs';
@@ -403,17 +403,33 @@ class Peripheral {
     const packet = new Parser().feed(wire)[0]; let output = new Uint8Array();
     switch (packet.command) {
       case CMD.HELLO: case CMD.INFO:
-        output = text.encode(JSON.stringify({ product: 'RotorREC', protocol: 1, board: 'rotorrec_esp32c3', layout: 1, capacity: 4096, pending_verify: 0, version: this.version, elf_sha256: this.elf })); break;
+        output = text.encode(JSON.stringify({ product: 'RotorREC', protocol: 1, board: 'rotorrec_esp32c3', layout: 1, capacity: 65536, fast_ota: this.fast, ota_slot: this.slot, pending_verify: 0, version: this.version, elf_sha256: this.elf })); break;
+      case CMD.OTA_BAUD: this.rate = dataView(packet.payload).getUint32(0, true); break;
+      case CMD.OTA_PROBE: output = u32(this.rate); break;
+      case CMD.Z_BEGIN:
+        this.zOffset = 0; this.pending = new Uint8Array();
+        this.expectedSize = dataView(packet.payload).getUint32(0, true); break;
+      case CMD.Z_DATA: case CMD.Z_LAST:
+        assert.equal(dataView(packet.payload).getUint32(0, true), this.zOffset);
+        this.pending = join(this.pending, packet.payload.slice(4));
+        this.zOffset += packet.payload.length - 4;
+        if (packet.command === CMD.Z_LAST) {
+          const block = inflateSync(this.pending);
+          assert.equal(block.length, Math.min(16384, this.expectedSize - this.received.length));
+          this.received = join(this.received, block); this.pending = new Uint8Array();
+        }
+        break;
       case CMD.BEGIN: this.expectedSize = dataView(packet.payload).getUint32(0, true); break;
       case CMD.DATA: assert.equal(dataView(packet.payload).getUint32(0, true), this.received.length); this.received = join(this.received, packet.payload.slice(4)); break;
       case CMD.END: assert.equal(this.received.length, this.expectedSize); this.committed = true; break;
       case CMD.ABORT: this.aborted = true; break;
       case CMD.REBOOT: {
-        assert.ok(this.committed); const metadata = await imageMetadata(this.received); this.version = metadata.version; this.elf = metadata.elf_sha256; break;
+        assert.ok(this.committed); if (this.slot !== undefined && !this.rollback) this.slot ^= 1;
+        const metadata = await imageMetadata(this.received); this.version = metadata.version; this.elf = metadata.elf_sha256; break;
       }
     }
     const reply = encode(packet.command | 0x80, packet.session, packet.sequence, join(u32(0), output)); this.cache.set(key, reply);
-    if (packet.command === CMD.DATA && this.dropData) this.dropData = false; else this.queue.push(reply);
+    if ([CMD.DATA, CMD.Z_LAST].includes(packet.command) && this.dropData) this.dropData = false; else this.queue.push(reply);
   }
   async read() { return this.queue.shift() ?? new Uint8Array(); }
 }
@@ -593,4 +609,60 @@ test('Web Serial reader timeout leaves one pump, releases locks on close', async
   const serial = new SerialTransport(port); await serial.open(); assert.equal((await serial.read(2)).length, 0);
   const pending = serial.read(100); controller.enqueue(Uint8Array.of(1, 2, 3)); assert.deepEqual(await pending, Uint8Array.of(1, 2, 3));
   await serial.close(); assert.equal(port.readable.locked, false); assert.equal(port.writable.locked, false); assert.equal(closed, true);
+});
+
+function usbDevice() {
+  const port = new Peripheral();
+  port.fast = 1; port.slot = 0; port.dynamicBaud = true; port.baudRate = 115200; port.opens = [];
+  port.reopen = async rate => { port.opens.push(rate); port.baudRate = rate; };
+  port.commands = () => port.requests.map(w => new Parser().feed(w)[0].command);
+  return port;
+}
+test('compressed OTA handles multiple blocks, random data, a short tail and duplicate last packet', async () => {
+  const app = new Uint8Array(40111); app.set(image()); app.set(randomBytes(18000), 2000);
+  const metadata = await imageMetadata(app), port = usbDevice(), progress = [];
+  port.elf = metadata.elf_sha256;
+  const status = await fastClient(port).update({ metadata, image: app }, p => progress.push(p));
+  assert.equal(status.ota_slot, 1);
+  assert.deepEqual(port.received, app);
+  assert.deepEqual(port.opens, [921600,115200]);
+  assert.ok(port.zOffset < app.length && port.commands().includes(CMD.Z_DATA));
+  assert.equal(port.commands().filter(c => c === CMD.Z_LAST).length, 4);
+  assert.deepEqual(progress.filter(p => p.phase === 'transfer').map(p => p.sent), [16384,32768,40111]);
+  assert.equal(progress.at(-1).compressed, true);
+});
+test('firmware capability, fixed passthrough and compatibility override select the correct wire format', async () => {
+  const app = image(), pkg = { image: app, metadata: await imageMetadata(app) };
+  for (const options of [{fast: undefined}, {standardOnly:true}, {dynamicBaud:false}]) {
+    const port = Object.assign(usbDevice(), options);
+    await fastClient(port).update(pkg);
+    assert.deepEqual(port.opens, []);
+    assert.equal(port.commands().includes(CMD.Z_BEGIN), options.dynamicBaud === false);
+    assert.deepEqual(port.received, app);
+  }
+});
+test('a failed speed probe replays only that query at normal speed before erasing', async () => {
+  const app = image(), port = usbDevice(), write = port.write.bind(port);
+  port.write = async wire => {
+    await write(wire);
+    if (wire[5] === CMD.OTA_PROBE && port.baudRate === 921600) port.queue = [];
+    if (wire[5] === CMD.Z_BEGIN) assert.equal(port.baudRate, 115200);
+  };
+  await fastClient(port).update({image:app, metadata:await imageMetadata(app)});
+  assert.deepEqual(port.opens, [921600,115200]);
+  const probes = port.requests.filter(w => w[5] === CMD.OTA_PROBE);
+  assert.equal(probes.length,4);
+  assert.deepEqual(probes[0], probes[3]);
+  assert.deepEqual(port.received,app);
+});
+test('compressed cancellation restores line speed, and identical-image rollback fails slot verification', async () => {
+  const app = image(), pkg = {image:app, metadata:await imageMetadata(app)};
+  const port = usbDevice(); let cancel = false;
+  await assert.rejects(fastClient(port).update(pkg, p => { cancel = p.phase === 'transfer'; }, () => cancel), /canceled/);
+  assert.ok(port.aborted && !port.committed && port.rate === 115200);
+  assert.deepEqual(port.opens,[921600,115200]);
+  const rollback = usbDevice();
+  rollback.elf = pkg.metadata.elf_sha256; rollback.rollback = true;
+  await assert.rejects(fastClient(rollback).update(pkg), /ota_slot/);
+  assert.ok(!rollback.aborted);
 });

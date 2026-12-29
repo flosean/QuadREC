@@ -168,7 +168,10 @@ static void service_for(uint32_t duration_ms)
     uint32_t start = now_ms();
     do {
         uint8_t data[128];
-        int count = uart_read_bytes(BF_UART, data, sizeof(data), pdMS_TO_TICKS(10));
+        size_t buffered = 0;
+        uart_get_buffered_data_len(BF_UART, &buffered);
+        size_t wanted = buffered > sizeof(data) ? sizeof(data) : buffered;
+        int count = uart_read_bytes(BF_UART, data, wanted ? wanted : 1, pdMS_TO_TICKS(10));
         for (int i = 0; i < count; ++i) management_feed(data[i]);
         management_tick();
     } while ((uint32_t)(now_ms() - start) < duration_ms);
@@ -453,6 +456,8 @@ esp_err_t betaflight_bridge_start(void)
     if (result != ESP_OK) return result;
     result = uart_driver_install(BF_UART, 4096, 2048, 0, NULL, 0);
     if (result != ESP_OK) return result;
+    result = uart_set_rx_full_threshold(BF_UART, 48);
+    if (result != ESP_OK) { uart_driver_delete(BF_UART); return result; }
     if (xTaskCreate(bridge_task, "bf_bridge", 8192, NULL, 4, NULL) != pdPASS) {
         uart_driver_delete(BF_UART);
         return ESP_ERR_NO_MEM;

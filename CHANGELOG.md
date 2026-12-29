@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.5.6 (local Flight build)
+
+- The web configurator now negotiates 921600 baud and sends independent compressed blocks for compatible USB updates. Keep MSP at 115200. Existing installations use the standard path for their first upgrade.
+- Verify that the boot slot changed when reinstalling the same build. Show the transfer mode and elapsed time in the configurator.
+- Apply LED duty changes on the dual-LED Mini board.
+
 ## [1.5.5](https://github.com/flosean/QuadREC/releases/tag/v1.5.5) - 2026-12-28
 
 - DJI Action 2 now updates free storage and remaining recording time every three seconds during confirmed recording, as well as in standby. The C6 LCD and four-line Betaflight OSD show the latest available readings.

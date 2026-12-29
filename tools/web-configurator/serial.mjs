@@ -3,12 +3,20 @@ import { TimeoutError } from './protocol.mjs';
 // One reader owns the stream. Request timeouts never leave a second reader pending.
 export class SerialTransport {
   constructor(port) { this.port = port; this.queue = []; this.bytes = 0; this.error = null; this.waiter = null; }
-  async open() {
-    await this.port.open({ baudRate: 115200, dataBits: 8, stopBits: 1, parity: 'none', flowControl: 'none', bufferSize: 8192 });
+  async open(baudRate = 115200) {
+    await this.port.open({ baudRate, dataBits: 8, stopBits: 1, parity: 'none', flowControl: 'none', bufferSize: 8192 });
     try {
+      this.error = null;
       await this.port.setSignals({ dataTerminalReady: false, requestToSend: false });
       this.reader = this.port.readable.getReader(); this.writer = this.port.writable.getWriter(); this.pump = this.receive();
-    } catch (error) { await this.port.close().catch(() => {}); throw error; }
+      this.baudRate = baudRate;
+    } catch (error) { await this.close(); throw error; }
+  }
+  async reopen(baudRate) {
+    // Web Serial sets line coding at open. Keep the same authorized device.
+    if (this.baudRate === baudRate && !this.error) return;
+    if (this.baudRate) await this.close();
+    await this.open(baudRate);
   }
   async receive() {
     try {
@@ -43,7 +51,9 @@ export class SerialTransport {
   async close() {
     if (this.reader) await this.reader.cancel().catch(() => {});
     if (this.pump) await this.pump;
+    else this.reader?.releaseLock();
     if (this.writer) { await this.writer.abort().catch(() => {}); this.writer.releaseLock(); }
+    this.reader = this.writer = this.pump = this.baudRate = null;
     await this.port.close().catch(() => {}); this.clear();
   }
 }

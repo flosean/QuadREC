@@ -151,7 +151,7 @@ esp_err_t esp_ota_get_state_partition(const esp_partition_t *p, esp_ota_img_stat
     (void)p; *state = ESP_OTA_IMG_UNDEFINED; return ESP_OK;
 }
 esp_err_t esp_ota_begin(const esp_partition_t *p, size_t size, esp_ota_handle_t *h) {
-    assert(p == &spare && size == OTA_WITH_SEQUENTIAL_WRITES); *h = 1; written = 0; return ESP_OK;
+    assert(p == &spare && (size == OTA_WITH_SEQUENTIAL_WRITES || size == s_size)); *h = 1; written = 0; return ESP_OK;
 }
 esp_err_t esp_ota_write(esp_ota_handle_t h, const void *data, size_t size) {
     (void)h; ++writes;
@@ -400,6 +400,64 @@ static void transfer(void)
     chunk(0, 1024); assert(transact() == ESP_OK);
     assert(transact() == ESP_OK && writes == 1); // Lost ACK replay must not rewrite flash.
     chunk(1024, 512); assert(transact() == ESP_OK);
+}
+
+static uint32_t mock_baud = NORMAL_BAUD;
+int uart_set_baudrate(int uart, uint32_t baud)
+{
+    assert(uart == 1 && (baud == NORMAL_BAUD || baud == OTA_BAUD));
+    mock_baud = baud;
+    return ESP_OK;
+}
+/* Stub only the ROM decoder. Verify the surrounding state machine, hash and Flash writes. */
+bool test_inflate(const uint8_t *input, size_t size, uint8_t *out, size_t *length)
+{
+    if (size != 3 || memcmp(input, "zip", 3) || *length < sizeof(image)) return false;
+    memcpy(out, image, sizeof(image));
+    *length = sizeof(image);
+    return true;
+}
+static void rate_request(uint32_t baud)
+{
+    command(RR_OTA_BAUD); request.length = 4; rr_put32(request.payload, baud);
+}
+static void compressed_tests(void)
+{
+    reset();
+    assert(strstr((char *)s_reply.payload + 4, "\"fast_ota\":1"));
+    rate_request(2000000); assert(transact() == ESP_ERR_INVALID_ARG);
+    wifi_active = true;
+    rate_request(OTA_BAUD); assert(transact() == ESP_ERR_INVALID_STATE);
+    begin(); request.command = RR_Z_BEGIN; assert(transact() == ESP_ERR_INVALID_STATE);
+    wifi_active = false;
+    rate_request(OTA_BAUD); assert(transact() == ESP_OK && mock_baud == OTA_BAUD);
+    command(RR_OTA_PROBE); assert(transact() == ESP_OK && rr_u32(s_reply.payload + 4) == OTA_BAUD);
+    clock_us += 3000001; management_tick();
+    assert(mock_baud == NORMAL_BAUD && management_active());
+    rate_request(OTA_BAUD); assert(transact() == ESP_OK);
+    begin(); request.command = RR_Z_BEGIN; assert(transact() == ESP_OK && s_z);
+    clock_us += 4000000; management_tick(); assert(mock_baud == OTA_BAUD);
+    rate_request(NORMAL_BAUD); assert(transact() == ESP_ERR_INVALID_STATE);
+    chunk(0, 512); assert(transact() == ESP_ERR_INVALID_STATE);
+    chunk(1, 1); request.command = RR_Z_DATA; assert(transact() == ESP_ERR_INVALID_SIZE);
+    chunk(0, 1); request.command = RR_Z_DATA; request.payload[4] = 'z';
+    assert(transact() == ESP_OK && transact() == ESP_OK && s_z->used == 1);
+    command(RR_END); assert(transact() == ESP_ERR_INVALID_STATE);
+    chunk(1, 2); request.command = RR_Z_LAST; memcpy(request.payload+4, "ip", 2);
+    assert(transact() == ESP_OK && transact() == ESP_OK && writes == 1);
+    assert(!memcmp(flash, image, sizeof(image)));
+    command(RR_END); assert(transact() == ESP_OK && !s_z && switches == 1);
+    reset(); change_baud(NORMAL_BAUD);
+    begin(); request.command = RR_Z_BEGIN; assert(transact() == ESP_OK);
+    chunk(0, 1); request.command = RR_Z_LAST;
+    assert(transact() == ESP_ERR_INVALID_CRC && aborts == 1 && !s_z && !switches);
+    begin(); request.command = RR_Z_BEGIN; assert(transact() == ESP_OK);
+    command(RR_ABORT); assert(transact() == ESP_OK && !s_z && !s_updating);
+    rate_request(OTA_BAUD); assert(transact() == ESP_OK);
+    begin(); request.command = RR_Z_BEGIN; assert(transact() == ESP_OK);
+    clock_us += 30000001; management_tick();
+    assert(!management_active() && mock_baud == NORMAL_BAUD && !s_z && !switches);
+    reset();
 }
 
 static void settings_tests(void)
@@ -820,6 +878,7 @@ int main(void)
     wake_settings_test();
     picker_tests();
     wifi_packet_test();
+    compressed_tests();
     _Static_assert(sizeof(esp_app_desc_t) == 256, "app descriptor layout");
     assert(rr_crc32((const uint8_t *)"123456789", 9) == 0xcbf43926);
     rr_packet_t packet = {.command = RR_DATA, .session = 77, .sequence = 42, .length = RR_PAYLOAD_MAX};

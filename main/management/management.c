@@ -4,6 +4,7 @@
 #include "reset.h"
 #include <stdatomic.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #ifndef RR_HOST_TEST
 #include "camera/camera_controller.h"
@@ -17,6 +18,7 @@
 #include "nvs.h"
 #include "nvs_flash.h"
 #include "sdkconfig.h"
+#include "miniz.h"
 #endif
 
 static atomic_bool s_active;
@@ -420,8 +422,62 @@ void management_button_pair(void)
     if (s_settings.link_paused) atomic_store(&s_resume_requested, true);
     else if (!camera_busy() && !picker_busy()) camera_controller_request_pairing();
 }
+/* A single serial session owns the temporary rate and decompression buffers.
+ * Keep the large allocations off the bridge stack and out of normal operation. */
+enum { NORMAL_BAUD = 115200, OTA_BAUD = 921600, BLOCK_SIZE = 16384 };
+static uint32_t s_baud = NORMAL_BAUD;
+static void change_baud(uint32_t rate)
+{
+    if (rate == s_baud) return;
+    /* The host receives the ACK at the old speed before reopening Web Serial. */
+    if (uart_wait_tx_done(UART_NUM_1, pdMS_TO_TICKS(250)) == ESP_OK &&
+        uart_set_baudrate(UART_NUM_1, rate) == ESP_OK) s_baud = rate;
+}
+
+typedef struct {
+    uint32_t offset;
+    size_t used;
+    uint8_t *input, *output;
+#ifndef RR_HOST_TEST
+    tinfl_decompressor decoder;
+#endif
+} compressed_ota_t;
+static compressed_ota_t *s_z;
+static void free_blocks(void)
+{
+    if (!s_z) return;
+    free(s_z->input);
+    free(s_z->output);
+    free(s_z);
+    s_z = NULL;
+}
+static bool allocate_blocks(void)
+{
+    s_z = calloc(1, sizeof(*s_z));
+    if (!s_z) return false;
+    s_z->input = malloc(BLOCK_SIZE + 128);
+    s_z->output = malloc(BLOCK_SIZE + 1);
+    if (s_z->input && s_z->output) return true;
+    free_blocks();
+    return false;
+}
+static bool inflate_block(size_t expected)
+{
+    size_t out = BLOCK_SIZE + 1;
+#ifdef RR_HOST_TEST
+    return test_inflate(s_z->input, s_z->used, s_z->output, &out) && out == expected;
+#else
+    size_t in = s_z->used;
+    tinfl_init(&s_z->decoder);
+    tinfl_status status = tinfl_decompress(&s_z->decoder, s_z->input, &in, s_z->output, s_z->output, &out,
+        TINFL_FLAG_USING_NON_WRAPPING_OUTPUT_BUF | TINFL_FLAG_PARSE_ZLIB_HEADER);
+    return status == TINFL_STATUS_DONE && in == s_z->used && out == expected;
+#endif
+}
+
 static void abort_update(void)
 {
+    free_blocks();
     if (s_updating) {
         esp_ota_abort(s_ota);
         mbedtls_sha256_free(&s_hash);
@@ -518,7 +574,7 @@ static esp_err_t info(void)
         "\"control_raw\":%lu,\"saved_control_raw\":%lu,\"stop_delay_remaining\":%u,\"stop_storage_error\":%d,"
         "\"telemetry_version\":1,\"gopro_controls\":1,\"action2_controls\":1,\"nano_capable\":1,\"osd_layout_version\":1,"
         "\"wifi_capable\":1,\"wifi_active\":%u,\"reset_capable\":1,\"reset_pending\":%lu,"
-        "\"diag_v\":1,\"profile_save_error\":%u,\"camera_busy\":%u,\"dji_wake\":%u,\"wake_peer\":\"%s\"}",
+        "\"fast_ota\":1,\"ota_slot\":%u,\"diag_v\":1,\"profile_save_error\":%u,\"camera_busy\":%u,\"dji_wake\":%u,\"wake_peer\":\"%s\"}",
         app->project_name, app->version, (unsigned long)(next ? next->size : 0),
         (unsigned)s_camera, (unsigned)state.phase, state.pairing_code,
         state.recording, state.recording_valid, state.command_pending, state.saving,
@@ -530,6 +586,7 @@ static esp_err_t info(void)
         s_settings.led_percent, s_settings.low_battery_percent, s_settings.link_paused,
         (unsigned long)rr_control_encode(&s_settings), (unsigned long)rr_control_encode(&s_saved_settings),
         state.stop_delay_remaining, s_stop_storage, ground_wifi_active(), (unsigned long)rr_reset_pending(),
+        (unsigned)esp_ota_get_running_partition()->subtype & 1U,
         state.profile_save_error, blocks_maintenance(&state), (unsigned)wake, wake_peer);
     return json_reply(n);
 }
@@ -653,38 +710,62 @@ static esp_err_t begin_update(const rr_packet_t *p)
         s_size < 288 || s_size > s_partition->size) return ESP_ERR_INVALID_SIZE;
     memcpy(s_version, p->payload + 40, 32);
     memcpy(s_sha, p->payload + 72, 32);
-    /* Incremental erase bounds each stop-and-wait transaction. */
-    esp_err_t err = esp_ota_begin(s_partition, OTA_WITH_SEQUENTIAL_WRITES, &s_ota);
-    if (err != ESP_OK) return err;
+    /* Only the new client waits for a full erase. Legacy clients expect a quick ACK. */
+    if (p->command == RR_Z_BEGIN && !allocate_blocks()) return ESP_ERR_NO_MEM;
+    esp_err_t err = esp_ota_begin(s_partition, s_z ? s_size : OTA_WITH_SEQUENTIAL_WRITES, &s_ota);
+    if (err != ESP_OK) { free_blocks(); return err; }
     s_updating = true;
     s_offset = 0;
     mbedtls_sha256_init(&s_hash);
     if (mbedtls_sha256_starts(&s_hash, 0) != 0) { abort_update(); return ESP_FAIL; }
     return ESP_OK;
 }
-static esp_err_t update_data(const rr_packet_t *p)
+static esp_err_t write_plain(const uint8_t *bytes, size_t size)
 {
-    if (!s_updating || p->length <= 4 || p->length > 1028) return ESP_ERR_INVALID_STATE;
-    size_t size = p->length - 4;
-    if (rr_u32(p->payload) != s_offset || size > s_size - s_offset) return ESP_ERR_INVALID_SIZE;
+    if (!s_updating || !size || size > s_size - s_offset) return ESP_ERR_INVALID_SIZE;
     if (!s_offset) {
         /* IDF app descriptor follows the 24-byte image + 8-byte segment header. */
-        if (size < 288 || p->payload[4] != 0xe9) return ESP_ERR_INVALID_ARG;
+        if (size < 288 || bytes[0] != 0xe9) return ESP_ERR_INVALID_ARG;
         esp_app_desc_t app;
-        memcpy(&app, p->payload + 4 + 32, sizeof(app));
+        memcpy(&app, bytes + 32, sizeof(app));
         if (app.magic_word != ESP_APP_DESC_MAGIC_WORD ||
             memcmp(app.project_name, esp_app_get_description()->project_name, 32) != 0 ||
             memcmp(app.version, s_version, 32) != 0) return ESP_ERR_INVALID_ARG;
     }
-    esp_err_t err = esp_ota_write(s_ota, p->payload + 4, size);
-    if (err == ESP_OK && mbedtls_sha256_update(&s_hash, p->payload + 4, size) != 0) err = ESP_FAIL;
+    esp_err_t err = esp_ota_write(s_ota, bytes, size);
+    if (err == ESP_OK && mbedtls_sha256_update(&s_hash, bytes, size) != 0) err = ESP_FAIL;
     if (err != ESP_OK) { abort_update(); return err; }
     s_offset += (uint32_t)size;
     return ESP_OK;
 }
+static esp_err_t update_data(const rr_packet_t *p)
+{
+    if (!s_updating || p->length <= 4 || p->length > 1028) return ESP_ERR_INVALID_STATE;
+    uint32_t offset = rr_u32(p->payload);
+    size_t n = p->length - 4;
+    if (p->command == RR_DATA) {
+        if (s_z) return ESP_ERR_INVALID_STATE;
+        if (offset != s_offset) return ESP_ERR_INVALID_SIZE;
+        return write_plain(p->payload + 4, n);
+    }
+    if (!s_z || s_offset >= s_size) return ESP_ERR_INVALID_STATE;
+    if (offset != s_z->offset || n > BLOCK_SIZE + 128 - s_z->used) return ESP_ERR_INVALID_SIZE;
+    memcpy(s_z->input + s_z->used, p->payload + 4, n);
+    s_z->used += n;
+    s_z->offset += (uint32_t)n;
+    if (p->command != RR_Z_LAST) return ESP_OK;
+    size_t expected = s_size - s_offset;
+    if (expected > BLOCK_SIZE) expected = BLOCK_SIZE;
+    if (!inflate_block(expected)) { abort_update(); return ESP_ERR_INVALID_CRC; }
+    s_z->used = 0;
+    esp_err_t err = write_plain(s_z->output, expected);
+    if (err != ESP_OK && s_updating) abort_update();
+    return err;
+}
 static esp_err_t end_update(void)
 {
     if (!s_updating || s_offset != s_size) return ESP_ERR_INVALID_STATE;
+    free_blocks();
     uint8_t actual[32];
     if (mbedtls_sha256_finish(&s_hash, actual) != 0 || memcmp(actual, s_sha, 32) != 0) {
         abort_update(); return ESP_ERR_INVALID_CRC;
@@ -709,10 +790,13 @@ static esp_err_t execute(const rr_packet_t *p)
     bool session = cmd == RR_HELLO || cmd == RR_EXIT;
     if (rr_reset_pending() && !query && !session && cmd != RR_REBOOT && cmd != RR_RESET)
         return ESP_ERR_INVALID_STATE;
-    if (s_updating && !query && cmd != RR_DATA && cmd != RR_END && cmd != RR_ABORT)
+    bool data = cmd == RR_DATA || cmd == RR_Z_DATA || cmd == RR_Z_LAST;
+    if (cmd >= RR_OTA_BAUD && cmd <= RR_Z_LAST && (s_reply_writer || ground_wifi_active()))
+        return ESP_ERR_INVALID_STATE;
+    if (s_updating && !query && !data && cmd != RR_END && cmd != RR_ABORT)
         return ESP_ERR_INVALID_STATE;
     if (p->length && cmd != RR_SET_CAMERA && cmd != RR_SET_SETTINGS && cmd != RR_SET_OSD_LAYOUT &&
-        cmd != RR_RESET && cmd != RR_BEGIN && cmd != RR_DATA && cmd != RR_CHOOSE &&
+        cmd != RR_RESET && cmd != RR_BEGIN && !data && cmd != RR_Z_BEGIN && cmd != RR_OTA_BAUD && cmd != RR_CHOOSE &&
         cmd != RR_DJI_WAKE && cmd != RR_SET_UART_DIRECTION) return ESP_ERR_INVALID_SIZE;
     if (picker_busy() && !query && !session && cmd != RR_NEARBY && cmd != RR_CHOOSE &&
         cmd != RR_CANCEL_SCAN && cmd != RR_SCAN) return ESP_ERR_INVALID_STATE;
@@ -842,8 +926,19 @@ static esp_err_t execute(const rr_packet_t *p)
         if (!rr_control_decode(control, &candidate)) return ESP_ERR_INVALID_ARG;
         return save_settings(candidate);
     }
-    case RR_BEGIN: return begin_update(p);
-    case RR_DATA: return update_data(p);
+    case RR_OTA_BAUD: {
+        if (p->length != 4) return ESP_ERR_INVALID_SIZE;
+        uint32_t rate = rr_u32(p->payload);
+        if (rate != NORMAL_BAUD && rate != OTA_BAUD) return ESP_ERR_INVALID_ARG;
+        if (s_committed || (rate == OTA_BAUD && camera_busy())) return ESP_ERR_INVALID_STATE;
+        return ESP_OK;
+    }
+    case RR_OTA_PROBE:
+        rr_put32(s_reply.payload + 4, s_baud);
+        s_reply.length = 8;
+        return ESP_OK;
+    case RR_BEGIN: case RR_Z_BEGIN: return begin_update(p);
+    case RR_DATA: case RR_Z_DATA: case RR_Z_LAST: return update_data(p);
     case RR_END: return end_update();
     case RR_ABORT: abort_update(); return s_committed ? ESP_ERR_INVALID_STATE : ESP_OK;
     case RR_REBOOT:
@@ -896,11 +991,13 @@ static void handle_packet(const rr_packet_t *p, int64_t now)
     memcpy(s_last.payload, p->payload, p->length);
     /* send_reply reuses the UART request buffer. Use the cache from here. */
     send_reply();
+    if (err == ESP_OK && s_last.command == RR_OTA_BAUD) change_baud(rr_u32(s_last.payload));
     if (err == ESP_OK && (s_last.command == RR_REBOOT || s_last.command == RR_WIFI_ENTER || s_last.command == RR_RUN)) {
         if (s_reply_writer) management_schedule_restart();
         else { uart_wait_tx_done(UART_NUM_1, pdMS_TO_TICKS(1000)); esp_restart(); }
     }
     if (err == ESP_OK && s_last.command == RR_EXIT) {
+        change_baud(NORMAL_BAUD);
         picker_cancel();
         atomic_store(&s_active, false);
     }
@@ -934,7 +1031,12 @@ void management_tick(void)
         candidate.link_paused = false;
         if (s_settings.link_paused && save_settings(candidate) == ESP_OK) esp_restart();
     }
+    /* A failed USB baud change must not strand an otherwise valid session.
+     * Once writing begins, only the normal session timeout can abort it. */
+    if (s_baud != NORMAL_BAUD && !s_updating && !s_committed && esp_timer_get_time() - s_activity > 3000000)
+        change_baud(NORMAL_BAUD);
     if (management_active() && esp_timer_get_time() - s_activity > 30000000) {
+        change_baud(NORMAL_BAUD);
         picker_cancel();
         abort_update();
         // Once committed, reboot into the verified image even if the final ACK was lost.

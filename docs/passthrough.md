@@ -105,7 +105,18 @@ python tools/rotorrec_manager.py --port COM7 --uart 2 update build-passthrough-c
 
 For C6 use `build-passthrough-c6/rotorrec_esp32c6.bin`. Only matching QuadREC app images are accepted. A ZIP contains exactly `manifest.json` and `app.bin`; the manifest includes board, protocol/layout versions, file size, SHA-256 and ELF fingerprint. These checks detect corruption/mismatch; they are not a publisher signature. Use trusted local build/release files.
 
-The inactive slot receives 1024-byte chunks with incremental erase and stop-and-wait ACKs. The receiver rejects incorrect offsets, oversized/mismatched images and damaged frames. An exact retransmission returns the previous response without repeating a write, pairing or settings commit. After full SHA-256 and ESP-IDF image validation, it switches the boot slot. The tool then restarts the ESP and checks both version **and ELF fingerprint**, including same-version updates, before reporting completion.
+The standard transfer uses up to 1024 bytes per packet and incremental erase. Both transfer modes use stop-and-wait acknowledgements. The receiver rejects incorrect offsets, oversized or mismatched images and damaged frames. An exact retransmission returns the previous response without repeating a write, pairing or settings commit. After full SHA-256 and ESP-IDF image validation, it switches the boot slot. The tool then restarts the ESP and checks both version **and ELF fingerprint** before reporting completion.
+
+### USB update baseline from 1.5.6
+
+Keep protocol and layout at 1. The hosted and offline configurators select features from the **running** module's INFO response. With no `fast_ota: 1` capability, the first upgrade uses BEGIN/DATA at 115200. The Python manager, Wi-Fi and the manual standard-speed option continue to use that format.
+
+1. Verify the selected MSP UART at 115200. Request `serialpassthrough <port> 0 rxtx` for automatic mode. Only use high speed if Betaflight confirms variable USB line coding. Never save a different MSP speed.
+2. Send OTA_BAUD (26) with a little-endian 32-bit rate. The module acknowledges at the old rate. Reopen the same USB port at 921600 and verify OTA_PROBE (27) returns that rate. Before writing, a 3-second idle guard restores 115200. After a failed probe, re-establish communication before starting an update. A fixed-rate link can still send compressed blocks.
+3. Z_BEGIN (28) takes the ordinary 104-byte header with the original image size and digest. The receiver allocates temporary buffers before erasing the inactive image range. Each independent zlib stream expands to 16384 bytes except for the final, possibly shorter block. Z_DATA (29) and Z_LAST (30) carry a 32-bit absolute compressed-byte offset followed by up to 1024 bytes. Z_LAST ends each block. Skip compression when unavailable or unhelpful.
+4. END validates the original bytes. Never restart a transfer automatically after an ambiguous commit. Return to 115200 for boot verification. For an identical image with slot reporting, the configurator also checks that the active OTA slot changed.
+
+For future releases, exercise both upgrade paths, a lost acknowledgement, cancellation, an unavailable variable baud rate, Wi-Fi compatibility and a same-image reinstall. Record the elapsed time through reboot verification separately from entering and leaving FC passthrough.
 
 An interrupted transfer leaves the selected boot image unchanged. Restart the transfer from the beginning; there is no partial resume. If transfer completion was committed but its reply was lost, the device restarts into the validated image after the session timeout. Both managers wait using a new session and verify the resulting image instead of sending an ambiguous abort. If verification still fails, inspect status before assuming the update failed or succeeded.
 

@@ -44,12 +44,21 @@ esp_err_t status_led_init(void)
     return ESP_OK;
 }
 
+/* Only the status loop writes these channels. The combined LEDC API requires
+ * the fade service, which this board does not use. */
+static esp_err_t update_channel(ledc_channel_t channel, uint8_t duty)
+{
+    esp_err_t result = ledc_set_duty(LEDC_LOW_SPEED_MODE, channel, duty);
+    if (result != ESP_OK) return result;
+    return ledc_update_duty(LEDC_LOW_SPEED_MODE, channel);
+}
+
 void status_led_set_rgb(uint8_t red, uint8_t green, uint8_t blue)
 {
     (void)blue; /* Mini R4 has two discrete channels. */
     if (!ready || (red == last_red && green == last_green)) return;
-    esp_err_t result = ledc_set_duty_and_update(LEDC_LOW_SPEED_MODE, red_channel, red, 0);
-    if (result == ESP_OK) result = ledc_set_duty_and_update(LEDC_LOW_SPEED_MODE, green_channel, green, 0);
+    esp_err_t result = update_channel(red_channel, red);
+    if (result == ESP_OK) result = update_channel(green_channel, green);
     if (result != ESP_OK) {
         ledc_stop(LEDC_LOW_SPEED_MODE, red_channel, 0);
         ledc_stop(LEDC_LOW_SPEED_MODE, green_channel, 0);

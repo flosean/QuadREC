@@ -207,7 +207,7 @@ function renderControls() {
   const readOnly = !current || (busy && busy !== 'poll') || !!current?.storage_error || !!current?.reset_pending;
   $('connect').disabled = !supported || busy || !!client;
   $('disconnect').disabled = busy || !transport;
-  $('uart').disabled = $('direct').disabled = wifiPage || busy || !!transport;
+  $('standard-ota').disabled = $('uart').disabled = $('direct').disabled = wifiPage || busy || !!transport;
   $('refresh').disabled = unavailable;
   document.body.classList.toggle('online', !!current);
   $('live').hidden = !current;
@@ -467,7 +467,8 @@ async function connect() {
       if (error.name === 'NotFoundError') return result('No port selected. Choose the flight controller USB port when ready.');
       throw error;
     }
-    transport = new SerialTransport(port); await transport.open();
+    transport = new SerialTransport(port); transport.standardOnly = $('standard-ota').checked;
+    await transport.open();
     if (!$('direct').checked) await enterPassthrough(transport, $('uart').value, log);
   }
   client = new Client(transport); showInfo(await client.info(true), 'all');
@@ -683,16 +684,30 @@ $('flash').addEventListener('click', () => run(() => flashFirmware(pkg)));
 async function flashFirmware(selectedPackage, expectedDevice) {
   flashing = updating = true; cancelRequested = false; $('progress').value = 0; renderControls();
   const started = performance.now(); result('Starting update. Keep power connected, this tab in the foreground and your computer awake.');
+  let mode = '', reported = '';
   const value = await client.update(selectedPackage, progress => {
+    if (progress.phase === 'prepare') {
+      $('progress-text').textContent = 'Preparing firmware and checking USB speed…';
+      return;
+    }
+    mode = progress.baud ? `${progress.baud} baud · ${progress.compressed ? 'Compressed' : 'Standard'}` : 'Wi-Fi';
+    if (mode !== reported) { log('Firmware update · ' + mode); reported = mode; }
+    if (progress.phase === 'erase') {
+      $('progress-text').textContent = mode + ' · Preparing the update partition…';
+      return;
+    }
     $('progress').value = progress.sent * 100 / progress.total;
     if (progress.phase === 'verify') {
       flashing = false; renderControls(); $('progress-text').textContent = 'Transfer complete · Verifying firmware, restart and fingerprint…';
     } else {
       const rate = progress.sent / ((performance.now() - started) / 1000);
-      $('progress-text').textContent = `${Math.floor(progress.sent * 100 / progress.total)}% · ${(progress.sent / 1024).toFixed(0)} / ${(progress.total / 1024).toFixed(0)} KiB · ${(rate / 1024).toFixed(1)} KiB/s`;
+      $('progress-text').textContent = `${mode} · ${Math.floor(progress.sent * 100 / progress.total)}% · ${(progress.sent / 1024).toFixed(0)} / ${(progress.total / 1024).toFixed(0)} KiB · ${(rate / 1024).toFixed(1)} KiB/s`;
     }
   }, () => cancelRequested, expectedDevice);
-  showInfo(value, 'all'); $('progress-text').textContent = 'Update complete · Version and ELF fingerprint verified';
+  showInfo(value, 'all');
+  const seconds = ((performance.now() - started) / 1000).toFixed(1);
+  $('progress-text').textContent = `Update complete · Version and ELF fingerprint verified · ${mode} · ${seconds} s`;
+  log($('progress-text').textContent);
   result(wifiPage ? 'Firmware and ELF fingerprint verified after restart. Exit Wi-Fi when you finish setup.' : 'New firmware started. Version and ELF fingerprint verified. Power cycle the flight controller.', 'success');
 }
 $('cancel').addEventListener('click', () => { cancelRequested = true; renderControls(); $('progress-text').textContent = 'Canceling after the current packet…'; });
@@ -724,6 +739,7 @@ if (wifiPage) {
   $('connection-description').textContent = 'Change settings and update firmware over the module’s Wi-Fi.';
   $('transport-label').textContent = 'Local Wi-Fi';
   $('uart').closest('label').hidden = true; $('direct').closest('label').hidden = true;
+  $('standard-ota').closest('label').hidden = true;
   $('connection-hint').textContent = 'Stay on the hotspot even without internet. Wi-Fi exits after 10 idle minutes. Save changes before leaving.';
   document.body.classList.add('wifi');
   $('maintenance-notice').textContent = 'Remove propellers and keep the FC disarmed. Camera and FC controls are paused. Exit Wi-Fi when done. If you used USB passthrough, power-cycle the FC afterward.';

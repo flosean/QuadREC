@@ -9,6 +9,9 @@
 typedef int esp_err_t;
 #define ESP_OK 0
 #define ESP_FAIL -1
+#define ESP_ERR_NO_MEM 0x101
+int uart_set_baudrate(int uart, uint32_t baud);
+bool test_inflate(const uint8_t *input, size_t size, uint8_t *out, size_t *length);
 #define ESP_ERR_INVALID_STATE 0x103
 #define ESP_ERR_INVALID_ARG 0x102
 #define ESP_ERR_INVALID_SIZE 0x104
@@ -24,7 +27,7 @@ typedef unsigned nvs_handle_t;
 #define NVS_READONLY 0
 #define NVS_READWRITE 1
 typedef unsigned esp_ota_handle_t;
-typedef struct { uint32_t size; } esp_partition_t;
+typedef struct { uint32_t size, subtype; } esp_partition_t;
 typedef enum { ESP_OTA_IMG_UNDEFINED, ESP_OTA_IMG_PENDING_VERIFY } esp_ota_img_states_t;
 typedef struct {
     uint32_t magic_word, secure_version, reserved[2];

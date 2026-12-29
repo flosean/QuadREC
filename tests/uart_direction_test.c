@@ -90,6 +90,8 @@ static int uart_set_pin(int uart, int tx, int rx, int rts, int cts) {
 }
 int uart_wait_tx_done(int uart, int ticks) { assert(uart == 1 && ticks > 0); return ESP_OK; }
 static int uart_flush_input(int uart) { assert(uart == 1); f.pending = 0; return ESP_OK; }
+static int uart_get_buffered_data_len(int uart, size_t *n) { assert(uart == 1); *n = f.pending; return ESP_OK; }
+static int uart_set_rx_full_threshold(int uart, int n) { assert(uart == 1 && n == 48); return ESP_OK; }
 static int uart_read_bytes(int uart, uint8_t *out, size_t size, int ticks) {
     assert(uart == 1);
     advance(ticks * 1000);
@@ -101,7 +103,7 @@ static int uart_read_bytes(int uart, uint8_t *out, size_t size, int ticks) {
         }
     }
     size_t n = f.pending > 7 ? 7 : f.pending;
-    assert(n <= size);
+    if (n > size) n = size;
     memcpy(out, f.bytes, n); f.pending -= n;
     memmove(f.bytes, f.bytes + n, f.pending);
     return (int)n;

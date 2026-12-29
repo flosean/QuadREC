@@ -3,7 +3,7 @@ import { updateProblem } from '../web-configurator/protocol.mjs';
 import { boards, compareVersion, getUpdate, latestRelease } from './release.mjs';
 
 const $ = id => document.getElementById(id);
-let device, locked, writing, checkedDevice, ready;
+let device, locked, writing, checkedDevice, ready, completedFor;
 let generation = 0;
 
 function controls() {
@@ -11,7 +11,8 @@ function controls() {
   $('automatic-update').disabled = locked || !ready || !!updateProblem(ready, device);
   $('check-again').disabled = locked || !device;
   $('check-again').hidden = writing;
-  $('cancel').hidden = $('progress-text').hidden = $('progress').hidden = !writing;
+  $('cancel').hidden = $('progress').hidden = !writing;
+  $('progress-text').hidden = !writing && !completedFor;
   $('release-panel').hidden = !device;
 }
 
@@ -60,8 +61,11 @@ async function check() {
 const update = attachFirmwarePanel((status, blocked, updating) => {
   device = status;
   locked = blocked;
-  writing = updating;
   const key = status && [status.board, status.version, status.elf_sha256, status.capacity, status.layout, status.protocol].join(':');
+  // Keep the verified mode and elapsed time visible after the busy state clears.
+  if (writing && !updating && key && $('progress').value === 100) completedFor = key;
+  if (updating || key !== completedFor) completedFor = null;
+  writing = updating;
   if (key !== checkedDevice) {
     checkedDevice = key;
     check();
@@ -84,6 +88,7 @@ if (update) {
   };
   // A local file remains a deliberate alternative, especially for recovery.
   $('package').addEventListener('change', () => {
+    completedFor = null;
     generation++;
     show('Using a local package. Check again to switch back to the latest release.');
   });

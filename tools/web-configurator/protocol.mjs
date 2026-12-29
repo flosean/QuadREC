@@ -2,7 +2,9 @@ import {sha256} from './sha256.mjs';
 const encoder = new TextEncoder();
 const decoder = new TextDecoder('utf-8', { fatal: true });
 export const CMD = Object.freeze({ HELLO: 1, INFO: 2, CAMERA: 3, PAIR: 4, BEGIN: 5, DATA: 6, END: 7, ABORT: 8, REBOOT: 9, EXIT: 10, SETTINGS: 11, TELEMETRY: 12, OSD_LAYOUT: 13, SET_OSD_LAYOUT: 14, WIFI_INFO: 15, WIFI_ENTER: 16, RUN: 17, RESET: 18,
-  SCAN: 19, NEARBY: 20, CHOOSE: 21, CANCEL_SCAN: 22, DJI_WAKE: 23, DIAGNOSTICS: 24, UART_DIRECTION: 25 });
+  SCAN: 19, NEARBY: 20, CHOOSE: 21, CANCEL_SCAN: 22, DJI_WAKE: 23, DIAGNOSTICS: 24, UART_DIRECTION: 25,
+  OTA_BAUD: 26, OTA_PROBE: 27, Z_BEGIN: 28, Z_DATA: 29, Z_LAST: 30 });
+const NORMAL_BAUD = 115200, OTA_BAUD = 921600, BLOCK_SIZE = 16384;
 export const BOARDS = Object.freeze({ rotorrec_esp32c3: 5, rotorrec_c3_mini_r1: 5, rotorrec_c3_mini_r4: 5, rotorrec_esp32c6: 13 });
 export const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 const view = bytes => new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
@@ -205,6 +207,25 @@ export class DeviceError extends Error {}
 // Probe at 0, 250, 500, 1000, 2000, 3000, 4000 and 5200 ms. The last
 // probe coincides with the original first retry, then normal timeouts resume.
 const bootProbeWindows = [250, 250, 500, 1000, 1000, 1000, 1200];
+async function packBlocks(image, cancelled) {
+  if (typeof CompressionStream !== 'function') return null;
+  const blocks = [];
+  let size = 0;
+  for (let i = 0; i < image.length; i += BLOCK_SIZE) {
+    if (cancelled()) throw new Error('Update canceled.');
+    const raw = image.subarray(i, i + BLOCK_SIZE);
+    let bytes;
+    try {
+      const stream = new Blob([raw]).stream().pipeThrough(new CompressionStream('deflate'));
+      bytes = new Uint8Array(await new Response(stream).arrayBuffer());
+    } catch { return null; } // Unsupported browser. No device command has been sent.
+    if (!bytes.length || bytes.length > BLOCK_SIZE + 128) return null;
+    blocks.push({ bytes, length: raw.length });
+    size += bytes.length;
+  }
+  return size < image.length ? blocks : null;
+}
+
 export class Client {
   constructor(port) { this.port = port; this.reset(); }
   reset() { this.session = crypto.getRandomValues(new Uint32Array(1))[0] || 1; this.sequence = 0; this.parser = new Parser(); this.uncertain = false; }
@@ -218,7 +239,7 @@ export class Client {
           if (packet.command !== (command | 0x80) || packet.session !== this.session || packet.sequence !== this.sequence) continue;
           if (packet.payload.length < 4) throw new Error('Incomplete device response.'); this.sequence++;
           const error = view(packet.payload).getUint32(0, true);
-          if (error) throw new DeviceError(`The device rejected command ${command} (0x${error.toString(16)}). Check the device status and make sure the camera is idle.`);
+          if (error) throw Object.assign(new DeviceError(`The device rejected command ${command} (0x${error.toString(16)}). Check the device status and make sure the camera is idle.`), { code: error });
           return packet.payload.slice(4);
         }
       }
@@ -371,6 +392,31 @@ export class Client {
       throw new Error('OSD save incomplete. Reconnect and check the line count and layout. ' + error.message, {cause: error});
     }
   }
+  async negotiateSpeed() {
+    // Only a confirmed variable-rate Betaflight session may change line coding.
+    if (!this.port.dynamicBaud) return false;
+    await this.request(CMD.OTA_BAUD, u32(OTA_BAUD), 1000, 1);
+    let probing = false;
+    try {
+      await this.port.reopen(OTA_BAUD);
+      await sleep(55);
+      probing = true;
+      const reply = await this.request(CMD.OTA_PROBE, undefined, 350, 3);
+      if (reply.length === 4 && view(reply).getUint32(0, true) === OTA_BAUD) return true;
+    } catch (error) {
+      if (probing && !(error instanceof TimeoutError)) throw error;
+    }
+    // No erase has started. Wait for the firmware's 3 s rate guard, then
+    // replay only the same read-only probe if its acknowledgement was lost.
+    await this.port.reopen(NORMAL_BAUD);
+    await sleep(3300);
+    if (this.uncertain) {
+      this.uncertain = false;
+      await this.request(CMD.OTA_PROBE, undefined, 500, 2);
+    }
+    await this.info(false, 1200, 2, { summaryOnly: true });
+    return false;
+  }
   async update(pkg, progress = () => {}, cancelled = () => false, expectedDevice) {
     const { metadata, image } = pkg, current = await this.info();
     const problem = updateProblem(pkg, current);
@@ -381,26 +427,75 @@ export class Client {
     const payload = new Uint8Array(104); payload.set(u32(image.length)); payload.set(u32(metadata.layout), 4);
     payload.set(encoder.encode(metadata.board), 8); payload.set(encoder.encode(metadata.version), 40);
     payload.set(Uint8Array.from(metadata.sha256.match(/../g), b => parseInt(b, 16)), 72);
-    let endStarted = false;
-    try {
-      if (cancelled()) throw new Error('Update canceled.'); await this.request(CMD.BEGIN, payload);
-      for (let offset = 0; offset < image.length; offset += 1024) {
-        if (cancelled()) throw new Error('Update canceled. The original firmware remains selected.');
-        const chunk = image.subarray(offset, offset + 1024); await this.request(CMD.DATA, join(u32(offset), chunk));
-        progress({ phase: 'transfer', sent: offset + chunk.length, total: image.length });
-      }
+    const expected = { version: metadata.version, elf_sha256: metadata.elf_sha256 };
+    // Reinstalling the identical image must still prove that the boot slot switched.
+    if (metadata.elf_sha256 === current.elf_sha256 && [0, 1].includes(current.ota_slot))
+      expected.ota_slot = 1 - current.ota_slot;
+    const serial = typeof this.port.reopen === 'function';
+    const fast = serial && !this.port.standardOnly && current.fast_ota === 1 && !current.wifi_active;
+    let endStarted = false, started = false, high = false, blocks = null;
+    const report = (phase, sent = 0) => progress({ phase, sent, total: image.length,
+      baud: serial ? (high ? OTA_BAUD : NORMAL_BAUD) : null, compressed: !!blocks });
+    const checkCancel = () => {
       if (cancelled()) throw new Error('Update canceled. The original firmware remains selected.');
-      endStarted = true; progress({ phase: 'verify', sent: image.length, total: image.length });
+    };
+    try {
+      checkCancel();
+      if (fast) {
+        report('prepare');
+        blocks = await packBlocks(image, cancelled);
+        checkCancel();
+        high = await this.negotiateSpeed();
+        checkCancel();
+        report('erase');
+      }
+      if (blocks) {
+        try { await this.request(CMD.Z_BEGIN, payload, 8000, 3); }
+        catch (error) {
+          if (!(error instanceof DeviceError) || error.code !== 0x101) throw error;
+          blocks = null; // Receiver could not allocate scratch space. No active OTA.
+        }
+      }
+      if (!blocks) await this.request(CMD.BEGIN, payload);
+      started = true;
+      let offset = 0, sent = 0;
+      for (const { bytes, length } of blocks || [{ bytes: image, length: image.length }]) {
+        for (let i = 0; i < bytes.length; i += 1024) {
+          checkCancel();
+          const chunk = bytes.subarray(i, i + 1024);
+          const last = i + chunk.length === bytes.length;
+          const cmd = blocks ? (last ? CMD.Z_LAST : CMD.Z_DATA) : CMD.DATA;
+          await this.request(cmd, join(u32(offset), chunk), high && blocks ? (last ? 800 : 350) : 5000, high ? 4 : 3);
+          offset += chunk.length;
+          if (!blocks || last) {
+            sent += blocks ? length : chunk.length;
+            report('transfer', sent);
+          }
+        }
+      }
+      checkCancel();
+      endStarted = true;
+      report('verify', image.length);
       try { await this.request(CMD.END); }
       catch (error) {
         if (!(error instanceof TimeoutError)) throw error;
-        // The committed receiver reboots after its 30-second session timeout. A fresh
-        // session cannot extend that timeout or accidentally abort the committed image.
-        return await this.waitForBoot({ version: metadata.version, elf_sha256: metadata.elf_sha256 });
+        // A lost commit reply may already have selected the image. Never ABORT or start over.
+        if (high) await this.port.reopen(NORMAL_BAUD);
+        return await this.waitForBoot(expected);
       }
-      return await this.reboot({ version: metadata.version, elf_sha256: metadata.elf_sha256 });
+      await this.requestReboot();
+      if (high) await this.port.reopen(NORMAL_BAUD);
+      return await this.waitForBoot(expected);
     } catch (error) {
-      if (!endStarted && !this.uncertain) { try { await this.request(CMD.ABORT, undefined, 1000, 1); } catch {} }
+      if (!endStarted && !this.uncertain) {
+        try {
+          if (started) await this.request(CMD.ABORT, undefined, 1000, 1);
+          if (high) await this.request(CMD.OTA_BAUD, u32(NORMAL_BAUD), 1000, 1);
+        } catch { this.uncertain = true; }
+      }
+      if (serial && this.port.baudRate !== NORMAL_BAUD) {
+        try { await this.port.reopen(NORMAL_BAUD); } catch { this.uncertain = true; }
+      }
       if (endStarted) throw new Error(`Could not verify startup after submitting the update. ${error.message} Wait at least 30 seconds before checking device status. A completed transfer alone does not confirm a successful update.`);
       throw error;
     }
@@ -444,7 +539,7 @@ async function cliResponse(port, command, forwarding = false) {
   while (performance.now() < deadline) {
     const bytes = await port.read(100); text += cliDecoder.decode(bytes);
     if (forwarding) {
-      if (text.includes('Forwarding')) return;
+      if (text.includes('Forwarding')) return text;
       if (text.length > 65536) break;
       continue;
     }
@@ -481,6 +576,9 @@ export async function enterPassthrough(port, requested = '', log = () => {}) {
   }
   const uart = checkedUart(selected);
   log(`Betaflight detected. Enabling passthrough on UART${uart}.`);
-  await cliResponse(port, `serialpassthrough ${selected.target} 115200 rxtx`, true);
+  const variable = typeof port.reopen === 'function' && !port.standardOnly;
+  const reply = await cliResponse(port, `serialpassthrough ${selected.target} ${variable ? 0 : NORMAL_BAUD} rxtx`, true);
+  port.dynamicBaud = variable && /Port1 baud rate change over USB enabled/i.test(reply);
+  if (port.dynamicBaud) log('USB baud switching available for firmware updates.');
   return uart;
 }
