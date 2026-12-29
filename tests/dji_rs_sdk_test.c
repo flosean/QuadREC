@@ -3,7 +3,7 @@
 #include <string.h>
 #include <stdio.h>
 #define RR_RSDK_HOST_TEST
-#include "../main/camera/dji/dji_rs_sdk.c"
+#include "../components/quadrec_camera/camera/dji/dji_rs_sdk.c"
 
 static TickType_t clock_ms;
 static connect_state_t link = PROTOCOL_CONNECTED;
@@ -44,6 +44,17 @@ int command_logic_set_recording(bool recording) {
     return record_result < 0 ? -2 : record_result;
 }
 
+#ifdef QUADREC_SELECTED_LINK
+static unsigned observations;
+static void observe(const camera_snapshot_t *fresh)
+{
+    camera_snapshot_t view;
+    dji_rs_sdk_get_snapshot(&view);
+    assert(view.valid && fresh->valid && fresh->recording == view.recording);
+    ++observations;
+}
+#endif
+
 int main(void)
 {
     init_result = -1;
@@ -67,7 +78,7 @@ int main(void)
     subscribe_result = 0;
     link = 0; assert(!dji_rs_sdk_resubscribe());
     link = PROTOCOL_CONNECTED; assert(dji_rs_sdk_resubscribe() && !record_commands);
-    camera_status_push_command_frame report = {.camera_mode = CAMERA_MODE_NORMAL,
+    camera_status_push_command_frame report = {.camera_mode = CAMERA_MODE_NORMAL, .camera_mode_next_flag = CAMERA_MODE_NORMAL,
         .camera_status = CAMERA_STATUS_PHOTO_OR_RECORDING, .camera_bat_percentage = 85,
         .video_resolution = VIDEO_RESOLUTION_4K_16_9, .fps_idx = FPS_60,
         .record_time = 12, .remain_time = 90, .remain_capacity = 128000};
@@ -77,6 +88,46 @@ int main(void)
         snapshot.remain_capacity_valid && snapshot.parameters_valid);
     assert(snapshot.record_time == 12 && snapshot.remain_time == 90 && snapshot.remain_capacity == 128000);
     assert(!strcmp(snapshot.parameters, "4K 16:9 60"));
+#ifdef QUADREC_SELECTED_LINK
+    dji_rs_sdk_observe(observe);
+    assert(dji_rs_sdk_submit(false) == 0 && record_commands == 1 && observations == 0);
+    dji_rs_sdk_get_snapshot(&snapshot);
+    assert(!snapshot.recording_valid && !clock_ms && dji_rs_sdk_submit(false) == -1);
+    report.camera_status = CAMERA_STATUS_LIVE_STREAMING;
+    camera_status_callback(&report);
+    assert(observations == 1 && dji_rs_sdk_submit(false) == 0 && record_commands == 1);
+    report.camera_mode_next_flag = CAMERA_MODE_PHOTO;
+    camera_status_callback(&report);
+    dji_rs_sdk_get_snapshot(&snapshot);
+    assert(!snapshot.recording_valid && !snapshot.photo_mode && dji_rs_sdk_submit(true) == -1);
+    report.camera_mode = CAMERA_MODE_PHOTO;
+    camera_status_callback(&report);
+    dji_rs_sdk_get_snapshot(&snapshot);
+    assert(observations == 3 && snapshot.photo_mode && !snapshot.recording_valid);
+    assert(dji_rs_sdk_submit(true) == -1 && record_commands == 1);
+    report.camera_status = CAMERA_STATUS_PHOTO_OR_RECORDING;
+    camera_status_callback(&report);
+    dji_rs_sdk_get_snapshot(&snapshot);
+    assert(!snapshot.photo_mode && !snapshot.recording_valid);
+    report.camera_mode_next_flag = report.camera_mode = CAMERA_MODE_PANORAMIC_PHOTO_360;
+    report.camera_status = CAMERA_STATUS_SCREEN_OFF;
+    camera_status_callback(&report);
+    dji_rs_sdk_get_snapshot(&snapshot);
+    assert(snapshot.photo_mode);
+    clock_ms += 5000;
+    dji_rs_sdk_get_snapshot(&snapshot);
+    assert(!snapshot.valid && !snapshot.photo_mode && observations == 5);
+    report.camera_mode_next_flag = report.camera_mode = CAMERA_MODE_NORMAL;
+    report.remain_time = report.remain_capacity = 0;
+    camera_status_callback(&report);
+    assert(dji_rs_sdk_submit(true) == -1 && record_commands == 1);
+    report.camera_status = CAMERA_STATUS_PHOTO_OR_RECORDING;
+    camera_status_callback(&report);
+    record_result = -1;
+    assert(dji_rs_sdk_submit(false) == -2 && record_commands == 2);
+    assert(observations == 7 && dji_rs_sdk_submit(false) == -1);
+    puts("Remote R SDK observer, photo, stale data, ACK separation and no command replay passed.");
+#else
     next_report = report; confirm_record = true;
     assert(dji_rs_sdk_set_recording(false) == 0);
     dji_rs_sdk_get_snapshot(&snapshot);
@@ -215,5 +266,6 @@ int main(void)
     camera_status_callback(&report); clock_ms = 1000; dji_rs_sdk_get_snapshot(&snapshot);
     assert(snapshot.valid); // Tick wrap does not invalidate a recent report.
     puts("DJI R SDK actual callback, field units, unknown mode, stale data and invalidation tests passed.");
+#endif
     return 0;
 }

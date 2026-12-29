@@ -293,6 +293,16 @@ void remote_scene(remote_scene_t *s, const remote_app_t *a, uint32_t now, int po
             tile(s, 18, 12, 444, 52, DARK, AMBER, "等待斷線，暫停操作", UI_NONE, 0);
         }
         break;
+    case PAGE_DJI: {
+        const uint8_t *id = a->found.peers[a->selected].address;
+        snprintf(buf, sizeof(buf), "DJI  %02X%02X    選擇機型", id[4], id[5]);
+        heading(s, buf);
+        tile(s, 24, 88, 432, 100, TILE, WHITE, "Action 2", UI_DJI, 0);
+        tile(s, 24, 200, 432, 100, TILE, WHITE, "Osmo Action  /  360", UI_DJI, 1);
+        line(s, 310, DIM, "Action 4  /  5 Pro  /  6  /  360");
+        back(s);
+        break;
+    }
     case PAGE_PAIR:
         heading(s, "正在連線");
         device_id(buf, sizeof(buf), a->session.link.peer);

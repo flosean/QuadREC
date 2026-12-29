@@ -115,10 +115,16 @@ static void process(void)
     uint32_t elapsed = now - began;
     if (busy && job.type == JOB_CONNECT && job.link.peer.protocol == CAMERA_PROTOCOL_DJI_NANO && elapsed >= 120)
         app.session.state.pairing_code = 4321;
+    if (busy && job.type == JOB_CONNECT && job.link.peer.protocol == CAMERA_PROTOCOL_DJI_RSDK &&
+        !job.remembered && elapsed >= 120) app.session.state.pairing_code = 7305;
     if (busy && job.type == JOB_SCAN && elapsed >= 900) {
-        remote_scan_t list = {0};
-        for (unsigned i = 0; i < 5; ++i)
-            if (remote_find(&app.book, sample[i]) == REMOTE_NONE) list.peers[list.count++] = sample[i];
+        remote_scan_t list = {.dji_candidates = true};
+        for (unsigned i = 0; i < 5; ++i) {
+            if (remote_find(&app.book, sample[i]) != REMOTE_NONE) continue;
+            remote_peer_t peer = sample[i];
+            if (peer.protocol == CAMERA_PROTOCOL_DJI_RSDK) peer.protocol = CAMERA_PROTOCOL_DJI_ACTION2;
+            list.peers[list.count++] = peer;
+        }
         busy = false;
         remote_discovered(&app, job.scan_id, &list, now);
     } else if (busy && job.type == JOB_CONNECT && elapsed >= 900) {
@@ -392,6 +398,21 @@ int sim_check(void)
     advance(1100);
     CHECK(app.page == PAGE_SCAN && app.found.count == 5);
     CHECK(sim_capture("scan.bmp"));
+    tap(218, 105);
+    CHECK(app.page == PAGE_DJI && !busy && !app.book.count);
+    CHECK(sim_capture("dji.bmp"));
+    tap(231, 407);
+    CHECK(app.page == PAGE_SCAN && !app.offset);
+    tap(218, 105);
+    tap(222, 242); /* Deliberately select R SDK for an Action 2. */
+    advance(350);
+    CHECK(app.page == PAGE_PAIR && app.session.state.pairing_code == 7305);
+    advance(850);
+    CHECK(app.page == PAGE_OFFLINE && !app.verified && !app.book.count);
+    tap(218, 408);
+    tap(112, 305);
+    advance(1100);
+    CHECK(app.page == PAGE_SCAN && app.found.count == 5);
     tap(340, 310);
     tap(340, 310);
     tap(219, 110);
@@ -409,6 +430,8 @@ int sim_check(void)
     tap(106, 310);
     advance(1400);
     tap(162, 112);
+    CHECK(app.page == PAGE_DJI);
+    tap(162, 127);
     advance(1200);
     CHECK(camera == 0 && app.book.count == 2);
     sim_event('P');

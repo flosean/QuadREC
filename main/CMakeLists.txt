@@ -8,7 +8,7 @@ set(app_sources "app_main.c"
 set(app_requires driver esp_timer esp_app_format quadrec_camera)
 
 list(APPEND app_sources "camera/gopro/gopro.c"
-     "camera/dji/dji_rs_sdk.c" "camera/dji/dji_nano.c"
+     "camera/dji/dji_nano.c"
      "management/protocol.c" "management/settings.c" "management/management.c" "management/ground_wifi.c" "management/reset.c")
 list(APPEND app_requires bt nvs_flash dji_camera_sdk app_update mbedtls esp_wifi esp_netif esp_event esp_http_server)
 

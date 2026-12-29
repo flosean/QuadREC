@@ -93,6 +93,7 @@ void ble_delegate_enable(bool enable);
 /* No new target until open/cancel, all callbacks and the actual connection
  * have drained. Cancellation never waits in the input or BLE callback. */
 bool ble_selected_idle(void);
+void ble_select_rs(bool enabled);
 void ble_selected_cancel(bool cancel);
 bool ble_selected_cancelled(void);
 #endif

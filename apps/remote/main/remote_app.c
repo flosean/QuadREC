@@ -19,6 +19,8 @@ static void connect_target(remote_app_t *a, remote_peer_t peer, uint32_t now)
 {
     if (!remote_begin(&a->session, peer)) return;
     remote_job_t job = {.type = JOB_CONNECT, .link = a->session.link};
+    job.remembered = a->page != PAGE_SCAN && a->page != PAGE_DJI &&
+                     remote_find(&a->book, peer) != REMOTE_NONE;
     a->telemetry = (camera_telemetry_t){0};
     a->verified = false;
     a->started_ms = now;
@@ -158,8 +160,18 @@ void remote_action(remote_app_t *a, remote_action_t action, unsigned slot, uint3
         break;
     }
     case UI_PICK:
-        if (a->page == PAGE_SCAN && !a->scanning && slot < a->found.count)
-            connect_target(a, a->found.peers[slot], now);
+        if (a->page != PAGE_SCAN || a->scanning || slot >= a->found.count) break;
+        if (a->found.dji_candidates && a->found.peers[slot].protocol == CAMERA_PROTOCOL_DJI_ACTION2) {
+            a->selected = slot;
+            page(a, PAGE_DJI);
+        } else connect_target(a, a->found.peers[slot], now);
+        break;
+    case UI_DJI:
+        if (a->page == PAGE_DJI && a->selected < a->found.count && slot < 2) {
+            remote_peer_t peer = a->found.peers[a->selected];
+            peer.protocol = slot ? CAMERA_PROTOCOL_DJI_RSDK : CAMERA_PROTOCOL_DJI_ACTION2;
+            connect_target(a, peer, now);
+        }
         break;
     case UI_LOCK:
         a->locked = true;
@@ -294,6 +306,10 @@ void remote_action(remote_app_t *a, remote_action_t action, unsigned slot, uint3
         break;
     case UI_BACK:
         if (a->page == PAGE_PAIR) close_for(a, UI_BACK, 0, now);
+        else if (a->page == PAGE_DJI) {
+            page(a, PAGE_SCAN);
+            a->offset = a->selected / 2 * 2;
+        }
         else if (a->page == PAGE_SCAN) {
             a->scanning = false;
             a->found.count = 0;

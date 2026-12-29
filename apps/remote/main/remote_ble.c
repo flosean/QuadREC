@@ -7,6 +7,8 @@
 #include "camera_picker.h"
 #include "dji_action2.h"
 #include "nano_session.h"
+#include "dji_rs_sdk.h"
+#include "data.h"
 #include "esp_log.h"
 #include "esp_random.h"
 #include "nvs.h"
@@ -34,6 +36,7 @@ typedef struct {
 
 static QueueHandle_t jobs, events;
 static atomic_bool available, overflow, gopro_ready;
+static atomic_bool rs_ready, rs_waiting;
 /* Written by the worker only between BLE sessions. It stays immutable until
  * DISCONNECT, the last callback and the keepalive worker have all drained. */
 static remote_link_t active;
@@ -44,6 +47,7 @@ static uint32_t nano_step_ms;
 
 static bool gopro(void) { return active.peer.protocol == CAMERA_PROTOCOL_GOPRO; }
 static bool nano(void) { return active.peer.protocol == CAMERA_PROTOCOL_DJI_NANO; }
+static bool rsdk(void) { return active.peer.protocol == CAMERA_PROTOCOL_DJI_RSDK; }
 
 static bool same_device(void)
 {
@@ -79,6 +83,50 @@ static void nano_sample(uint32_t ms)
     event_t event = {.kind = SAMPLE, .link = active, .ms = ms, .sequence = ++sequence};
     dji_nano_get_state(&event.camera);
     if (xQueueSend(events, &event, 0) != pdPASS) overflow = true;
+}
+
+static void rs_sample(const camera_snapshot_t *fresh)
+{
+    static uint32_t sequence;
+    if (!rs_ready || !rsdk() || !same_device()) return;
+    if (connect_logic_get_state() != PROTOCOL_CONNECTED) {
+        /* The SDK enters BLE_DISCONNECTING before the last notification.
+         * Do not hand off if the shutter changed or the report is ambiguous. */
+        if (!fresh->valid || fresh->recording || (!fresh->recording_valid && !fresh->photo_mode))
+            overflow = true;
+        return;
+    }
+    event_t event = {.kind = SAMPLE, .link = active, .ms = board_millis(), .sequence = ++sequence};
+    camera_controller_state_t *c = &event.camera;
+    c->snapshot = *fresh;
+    if (!c->snapshot.valid) return;
+    c->protocol = CAMERA_PROTOCOL_DJI_RSDK;
+    c->link_connected = true;
+    c->phase = CAMERA_PHASE_READY;
+    c->recording_valid = c->snapshot.recording_valid;
+    c->recording = c->recording_valid && c->snapshot.recording;
+    c->battery_valid = c->snapshot.battery <= 100;
+    if (xQueueSend(events, &event, 0) != pdPASS) overflow = true;
+}
+
+static bool begin_rs(bool remembered)
+{
+    dji_rs_sdk_reset();
+    ble_set_notify_callback(receive_camera_notify_handler);
+    uint16_t code = remembered ? 0 : (uint16_t)(1000 + esp_random() % 9000);
+    if (!remembered) {
+        event_t e = {.kind = PAIR_CODE, .link = active, .camera = {.pairing_code = code}};
+        if (xQueueSend(events, &e, 0) != pdPASS) return false;
+    }
+    rs_waiting = true;
+    bool ok = !ble_selected_cancelled() &&
+              dji_rs_sdk_connect(code, remembered) == DJI_RSDK_CONNECT_READY;
+    rs_waiting = false;
+    /* Never admit status received before approval, version check and
+     * subscription have succeeded. A new periodic push must follow. */
+    if (ok) dji_rs_sdk_reset(); /* Drop pre-approval 360 text as well. */
+    rs_ready = ok && !ble_selected_cancelled() && same_device();
+    return rs_ready;
 }
 
 #ifndef RR_REMOTE_TRANSPORT_TEST
@@ -133,8 +181,8 @@ static void scan(uint32_t id)
             vTaskDelay(pdMS_TO_TICKS(40));
         } while (true);
         if (snapshot.phase == PICK_READY) {
-            /* DJI manufacturer data alone does not identify an Action 2.
-             * The list says DJI. Approval + a fresh 02/70 is required. */
+            /* Generic DJI results need an explicit family selection.
+             * Only the selected decoder may admit a fresh status. */
             event.ok = true;
             event.scan.dji_candidates = true;
             for (unsigned i = 0; i < snapshot.count && i < 8; ++i) {
@@ -181,6 +229,14 @@ static void close_camera(bool requested)
         vTaskDelay(pdMS_TO_TICKS(20));
     }
     if (gopro()) remote_gopro_retire();
+    else if (rsdk()) {
+        rs_ready = false;
+        ble_set_notify_callback(NULL);
+        ble_set_state_callback(NULL);
+        data_disconnected();
+        dji_rs_sdk_reset();
+        ble_select_rs(false);
+    }
     else if (nano()) {
         ble_set_notify_callback(NULL);
         ble_set_state_callback(NULL);
@@ -200,10 +256,10 @@ static void close_camera(bool requested)
              (unsigned)uxTaskGetStackHighWaterMark(NULL));
 }
 
-static void open_camera(remote_link_t link)
+static void open_camera(remote_link_t link, bool remembered)
 {
     if ((link.peer.protocol != CAMERA_PROTOCOL_DJI_ACTION2 && link.peer.protocol != CAMERA_PROTOCOL_GOPRO &&
-         link.peer.protocol != CAMERA_PROTOCOL_DJI_NANO) ||
+         link.peer.protocol != CAMERA_PROTOCOL_DJI_NANO && link.peer.protocol != CAMERA_PROTOCOL_DJI_RSDK) ||
         !ble_selected_idle() ||
         picker_link_begin(false, NULL) != PICK_NORMAL) {
         event_t evt = {.kind = CLOSED, .link = link, .ok = true};
@@ -214,6 +270,7 @@ static void open_camera(remote_link_t link)
     consumed = 0;
     dji_action2_reset();
     ble_select_nano(nano());
+    ble_select_rs(rsdk());
     ble_set_reconnect_target(link.peer.address, link.peer.type);
     ESP_LOGI(TAG, "Opening selected device, generation %lu", (unsigned long)link.generation);
     if (gopro()) {
@@ -227,21 +284,33 @@ static void open_camera(remote_link_t link)
     } else if (!ble_selected_cancelled() && connect_logic_ble_connect(true) == 0) {
         connection = s_ble_profile.conn_id;
         if (same_device() && !ble_selected_cancelled() &&
-            (nano() ? begin_nano() : dji_action2_begin_selected() == ESP_OK)) return;
+            (rsdk() ? begin_rs(remembered) : nano() ? begin_nano() : dji_action2_begin_selected() == ESP_OK))
+            return;
     }
     close_camera(false);
+}
+
+static bool link_ready(void)
+{
+    if (gopro()) return gopro_ready;
+    if (rsdk()) return rs_ready && connect_logic_get_state() == PROTOCOL_CONNECTED;
+    return connect_logic_get_state() == BLE_CONNECTED;
 }
 
 static void record(const remote_job_t *job)
 {
     event_t event = {.kind = SENT, .link = job->link, .ticket = job->ticket};
     if (!overflow && !ble_selected_cancelled() && remote_same_link(active, job->link) &&
-        same_device() && (gopro() ? gopro_ready : connect_logic_get_state() == BLE_CONNECTED) &&
+        same_device() && link_ready() &&
         remote_take_ticket(active, job->ticket, &consumed, board_millis())) {
         if (gopro()) {
             int result = remote_gopro_record(job->ticket);
             event.ok = result > 0;
             if (result < 0) overflow = true; /* Uncertain. Retire, never repeat. */
+        } else if (rsdk()) {
+            int result = dji_rs_sdk_submit(job->ticket.start);
+            event.ok = result == 0;
+            if (result == -2) overflow = true;
         } else if (nano()) {
             event.ok = nano_session_shutter(job->ticket.start, job->ticket.created_ms) == ESP_OK;
         } else {
@@ -262,7 +331,7 @@ static void worker(void *arg)
         if (xQueueReceive(jobs, &job, pdMS_TO_TICKS(25)) == pdPASS) {
             switch (job.type) {
             case JOB_SCAN: if (!active.generation) scan(job.scan_id); break;
-            case JOB_CONNECT: if (!active.generation) open_camera(job.link); break;
+            case JOB_CONNECT: if (!active.generation) open_camera(job.link, job.remembered); break;
             case JOB_CLOSE:
                 if (remote_same_link(active, job.link)) {
                     /* Recheck the camera shutter immediately before a manual
@@ -278,7 +347,7 @@ static void worker(void *arg)
         if (!active.generation) continue;
         bool live = !overflow && same_device();
         if (live && gopro()) live = poll_gopro(false);
-        else if (live) live = connect_logic_get_state() == BLE_CONNECTED && (!nano() || service_nano());
+        else if (live) live = link_ready() && (!nano() || service_nano());
         if (!live) close_camera(false);
     }
 }
@@ -290,7 +359,8 @@ bool remote_ble_init(void)
     if (!jobs || !events || connect_logic_ble_init() != 0) return false;
     uint32_t start = board_millis();
     while (!ble_client_registered() && board_millis() - start < 3000) vTaskDelay(pdMS_TO_TICKS(10));
-    if (!ble_client_registered() || !remote_gopro_init()) return false;
+    if (!ble_client_registered() || !remote_gopro_init() || dji_rs_sdk_init() != ESP_OK) return false;
+    dji_rs_sdk_observe(rs_sample);
     dji_action2_init(receive_camera_disconnect_handler);
     dji_action2_observe(sample);
     nano_session_observe(nano_sample);
@@ -303,7 +373,10 @@ bool remote_ble_submit(const remote_job_t *job)
     if (!available || job->type == JOB_SET) return false;
     if (job->type == JOB_CONNECT) ble_selected_cancel(false);
     if (xQueueSend(jobs, job, 0) != pdPASS) return false;
-    if (job->type == JOB_CLOSE && !gopro_ready) ble_selected_cancel(true);
+    if (job->type == JOB_CLOSE && !gopro_ready) {
+        ble_selected_cancel(true);
+        if (rs_waiting) data_disconnected();
+    }
     return true;
 }
 

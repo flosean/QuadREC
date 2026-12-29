@@ -3,7 +3,7 @@
 #include <stdint.h>
 
 #include "camera_types.h"
-#if !defined(RR_CONTROLLER_HOST_TEST) && !defined(RR_RSDK_HOST_TEST)
+#if !defined(RR_CONTROLLER_HOST_TEST) && !defined(RR_RSDK_HOST_TEST) && !defined(RR_REMOTE_TRANSPORT_TEST)
 #include "esp_err.h"
 #endif
 
@@ -18,5 +18,10 @@ esp_err_t dji_rs_sdk_init(void);
 void dji_rs_sdk_reset(void);
 dji_rs_sdk_connect_result_t dji_rs_sdk_connect(uint16_t pairing_code, bool remembered);
 bool dji_rs_sdk_resubscribe(void);
+#ifdef QUADREC_SELECTED_LINK
+void dji_rs_sdk_observe(void (*observe)(const camera_snapshot_t *));
+int dji_rs_sdk_submit(bool recording);
+#else
 int dji_rs_sdk_set_recording(bool recording);
+#endif
 void dji_rs_sdk_get_snapshot(camera_snapshot_t *snapshot);

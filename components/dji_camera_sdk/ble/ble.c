@@ -30,6 +30,12 @@
 #include "esp_gattc_api.h"
 #include "esp_bt_main.h"
 #include "esp_gatt_common_api.h"
+#ifdef QUADREC_SELECTED_LINK
+#include "dji_protocol_data_structures.h"
+/* The R SDK parser expects one whole 1D02 frame. Add 18 bytes of
+ * framing and the 3 bytes used for a GATT notification. */
+#define RSDK_MIN_MTU (sizeof(camera_status_push_command_frame) + 18 + 3)
+#endif
 
 #define TAG "BLE"
 #define LOCAL_MTU 500
@@ -51,6 +57,8 @@ void ble_select_nano(bool enabled) {
 static atomic_bool s_connecting;
 #ifdef QUADREC_SELECTED_LINK
 static atomic_bool s_abort;
+static bool s_rs;
+void ble_select_rs(bool enabled) { s_rs = enabled; }
 static atomic_uint s_callbacks;
 static _Atomic(const ble_delegate_t *) s_delegate;
 static atomic_bool s_delegated;
@@ -317,7 +325,7 @@ static esp_err_t wait_for_setup_write(esp_err_t queued) {
 static esp_err_t write_char(uint16_t conn_id, uint16_t handle, const uint8_t *data, size_t length, bool response) {
 #ifdef QUADREC_SELECTED_LINK
     if (s_abort || conn_id != s_ble_profile.conn_id || !handle ||
-        handle != (response ? s_ble_profile.notify_char_handle : s_ble_profile.write_char_handle))
+        handle != (response && !s_rs ? s_ble_profile.notify_char_handle : s_ble_profile.write_char_handle))
         return ESP_ERR_INVALID_STATE;
 #endif
     if (!s_ble_profile.connection_status.is_connected) {
@@ -571,7 +579,7 @@ static void gattc_event_handler(esp_gattc_cb_event_t event, esp_gatt_if_t gattc_
 #ifdef QUADREC_SELECTED_LINK
         if (handler) break;
 #endif
-        if (esp_ble_gattc_send_mtu_req(gattc_if, param->connect.conn_id) != ESP_OK && s_nano) {
+        if (esp_ble_gattc_send_mtu_req(gattc_if, param->connect.conn_id) != ESP_OK && CHECK_LINK) {
             ble_disconnect();
         }
         break;
@@ -598,6 +606,14 @@ static void gattc_event_handler(esp_gattc_cb_event_t event, esp_gatt_if_t gattc_
         }
         ESP_LOGI(TAG, "MTU=%d", param->cfg_mtu.mtu);
         s_diagnostics.mtu = param->cfg_mtu.mtu;
+#ifdef QUADREC_SELECTED_LINK
+        if (s_rs && (param->cfg_mtu.status != ESP_GATT_OK ||
+                     s_diagnostics.mtu < RSDK_MIN_MTU || s_diagnostics.mtu > LOCAL_MTU)) {
+            ESP_LOGW(TAG, "R SDK requires a complete status notification");
+            ble_disconnect();
+            break;
+        }
+#endif
         if (s_nano && (param->cfg_mtu.status != ESP_GATT_OK ||
                        s_diagnostics.mtu < NANO_MIN_MTU || s_diagnostics.mtu > LOCAL_MTU)) {
             ESP_LOGW(TAG, "Nano MTU negotiation failed");
@@ -606,7 +622,7 @@ static void gattc_event_handler(esp_gattc_cb_event_t event, esp_gatt_if_t gattc_
         }
 
         // Start service discovery after MTU configuration
-        if (esp_ble_gattc_search_service(gattc_if, param->cfg_mtu.conn_id, NULL) != ESP_OK && s_nano) {
+        if (esp_ble_gattc_search_service(gattc_if, param->cfg_mtu.conn_id, NULL) != ESP_OK && CHECK_LINK) {
             ble_disconnect();
         }
         break;
@@ -643,13 +659,19 @@ static void gattc_event_handler(esp_gattc_cb_event_t event, esp_gatt_if_t gattc_
         }
         ESP_LOGI(TAG, "Service search complete, next get char by UUID");
 
-        s_ble_profile.notify_char_handle = find_characteristic(gattc_if, REMOTE_NOTIFY_CHAR_UUID,
-            s_nano ? ESP_GATT_CHAR_PROP_BIT_NOTIFY | ESP_GATT_CHAR_PROP_BIT_WRITE : 0);
+        uint8_t notify = s_nano ? ESP_GATT_CHAR_PROP_BIT_NOTIFY | ESP_GATT_CHAR_PROP_BIT_WRITE : 0;
+        uint8_t write = s_nano ? ESP_GATT_CHAR_PROP_BIT_NOTIFY | ESP_GATT_CHAR_PROP_BIT_WRITE_NR : 0;
+#ifdef QUADREC_SELECTED_LINK
+        if (s_rs) {
+            notify = ESP_GATT_CHAR_PROP_BIT_NOTIFY;
+            write = ESP_GATT_CHAR_PROP_BIT_WRITE | ESP_GATT_CHAR_PROP_BIT_WRITE_NR;
+        }
+#endif
+        s_ble_profile.notify_char_handle = find_characteristic(gattc_if, REMOTE_NOTIFY_CHAR_UUID, notify);
         s_ble_profile.read_char_handle = s_nano ? 0 : find_characteristic(gattc_if, REMOTE_LEGACY_CHAR_UUID, 0);
-        s_ble_profile.write_char_handle = find_characteristic(gattc_if, REMOTE_WRITE_CHAR_UUID,
-            s_nano ? ESP_GATT_CHAR_PROP_BIT_NOTIFY | ESP_GATT_CHAR_PROP_BIT_WRITE_NR : 0);
-        if (s_nano && (!s_ble_profile.notify_char_handle || !s_ble_profile.write_char_handle)) {
-            ESP_LOGW(TAG, "Missing Nano FFF4/FFF5 characteristics or properties");
+        s_ble_profile.write_char_handle = find_characteristic(gattc_if, REMOTE_WRITE_CHAR_UUID, write);
+        if (CHECK_LINK && (!s_ble_profile.notify_char_handle || !s_ble_profile.write_char_handle)) {
+            ESP_LOGW(TAG, "Missing DJI FFF4/FFF5 characteristics or properties");
             ble_disconnect();
             break;
         }
@@ -704,7 +726,7 @@ static void gattc_event_handler(esp_gattc_cb_event_t event, esp_gatt_if_t gattc_
 #ifdef QUADREC_SELECTED_LINK
         if (!current_connection(param->notify.conn_id) ||
             memcmp(param->notify.remote_bda, s_ble_profile.remote_bda, ESP_BD_ADDR_LEN) ||
-            !param->notify.handle ||
+            !param->notify.handle || (s_rs && param->notify.handle != s_ble_profile.notify_char_handle) ||
             (param->notify.handle != s_ble_profile.notify_char_handle &&
              param->notify.handle != s_ble_profile.write_char_handle &&
              param->notify.handle != s_ble_profile.read_char_handle)) break;

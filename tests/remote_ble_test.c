@@ -14,6 +14,7 @@
 #define ESP_LOGI(...) ((void)0)
 typedef int esp_err_t;
 #include "dji/dji_action2.h"
+#include "dji/dji_rs_sdk.h"
 
 #define pdPASS 1
 #define portMAX_DELAY UINT32_MAX
@@ -75,11 +76,12 @@ static struct {
 } s_ble_profile;
 typedef struct { uint8_t address_type; bool target_service_found; int8_t rssi; } ble_diagnostics_t;
 static ble_diagnostics_t diag = {.target_service_found=true};
-static remote_peer_t peers[4] = {
+static remote_peer_t peers[5] = {
     {CAMERA_PROTOCOL_DJI_ACTION2, {1,2,3,4,5,6}, 0},
     {CAMERA_PROTOCOL_DJI_ACTION2, {1,2,3,4,5,7}, 1},
     {CAMERA_PROTOCOL_GOPRO, {1,2,3,4,5,8}, 1},
     {CAMERA_PROTOCOL_DJI_NANO, {1,2,3,4,5,9}, 0},
+    {CAMERA_PROTOCOL_DJI_RSDK, {1,2,3,4,5,10}, 1},
 };
 static uint32_t clock_ms = 100;
 static unsigned started, stopped, opened, retired, waiting;
@@ -92,8 +94,8 @@ bool picker_begin(uint32_t now) { assert(now && !claimed); scanning = true; retu
 void picker_snapshot(picker_snapshot_t *s, uint32_t now)
 {
     assert(scanning && now == clock_ms);
-    *s = (picker_snapshot_t){.phase=PICK_READY, .count=4};
-    for (int i = 0; i < 4; ++i) {
+    *s = (picker_snapshot_t){.phase=PICK_READY, .count=5};
+    for (int i = 0; i < 5; ++i) {
         s->peers[i].kind = i == 2 ? PICK_GOPRO : i == 3 ? PICK_NANO : PICK_DJI;
         memcpy(s->peers[i].key, peers[i].address, 6);
         s->peers[i].key[6] = peers[i].type;
@@ -135,10 +137,38 @@ int connect_logic_ble_connect(bool reconnect)
     s_ble_profile.connection_status.is_connected = true;
     return 0;
 }
-connect_state_t connect_logic_get_state(void) { return ble_selected_idle() ? BLE_INIT_COMPLETE : BLE_CONNECTED; }
+static bool selected_rs, protocol, rs_reject, rs_timeout, rs_cancel;
+static unsigned rs_actions, rs_pairings, rs_reopens, rs_drops;
+static camera_snapshot_t rs_camera;
+static void (*rs_observe)(const camera_snapshot_t *);
+static void rs_notify(void) { rs_observe(&rs_camera); }
+static uint32_t esp_random(void) { return 420; }
+static void receive_camera_notify_handler(const uint8_t *data, size_t len) { (void)data; (void)len; }
+static void data_disconnected(void) { ++rs_drops; }
+static void ble_select_rs(bool yes) { assert(ble_selected_idle()); selected_rs = yes; }
+connect_state_t connect_logic_get_state(void)
+{
+    return ble_selected_idle() ? BLE_INIT_COMPLETE : protocol ? PROTOCOL_CONNECTED : BLE_CONNECTED;
+}
+esp_err_t dji_rs_sdk_init(void) { return ESP_OK; }
+void dji_rs_sdk_reset(void) { if (!protocol) rs_camera = (camera_snapshot_t){0}; }
+void dji_rs_sdk_observe(void (*observer)(const camera_snapshot_t *)) { rs_observe = observer; }
+void dji_rs_sdk_get_snapshot(camera_snapshot_t *snapshot) { *snapshot = rs_camera; }
+int dji_rs_sdk_submit(bool on)
+{
+    assert(selected_rs && protocol && !cancelled && rs_camera.recording != on);
+    rs_camera.recording = on;
+    ++rs_actions;
+    return rs_timeout ? -2 : 0;
+}
 int connect_logic_ble_disconnect(void)
 {
-    if (late) { latest.recording = true; observe(++clock_ms); }
+    if (selected_rs && protocol) {
+        protocol = false;
+        if (late) rs_camera.recording = true;
+        rs_notify();
+    }
+    else if (late) { latest.recording = true; observe(++clock_ms); }
     s_ble_profile.connection_status.is_connected = false;
     waiting = 3;
     return 0;
@@ -212,7 +242,10 @@ static void (*notify_nano)(uint32_t);
 static unsigned nano_actions;
 static camera_controller_state_t nano_camera;
 static void ble_select_nano(bool yes) { assert(ble_selected_idle()); selected_nano = yes; }
-static void ble_set_notify_callback(void *callback) { assert(!callback); }
+static void ble_set_notify_callback(void (*callback)(const uint8_t *, size_t))
+{
+    assert(!callback || (selected_rs && callback == receive_camera_notify_handler));
+}
 static void ble_set_state_callback(void *callback) { assert(!callback); }
 static void nano_session_observe(void (*observer)(uint32_t)) { notify_nano = observer; }
 static void nano_session_reset(camera_phase_t phase, bool error)
@@ -247,6 +280,23 @@ static int nano_session_shutter(bool start, uint32_t created)
 #include "../apps/remote/main/remote_ble.c"
 
 static remote_app_t app;
+dji_rs_sdk_connect_result_t dji_rs_sdk_connect(uint16_t code, bool remembered)
+{
+    assert(selected_rs && !selected_nano && !gp_open && !cancelled && !ble_selected_idle());
+    assert(remembered ? code == 0 : code == 1420);
+    if (remembered) ++rs_reopens;
+    else ++rs_pairings;
+    protocol = true;
+    rs_camera = (camera_snapshot_t){.valid=true, .recording_valid=true, .battery=85,
+                                    .mode_valid=true, .video_mode=true, .power_on=true};
+    rs_notify(); /* Early push before the subscription succeeds. */
+    if (rs_cancel) {
+        unsigned before = rs_drops;
+        remote_action(&app, UI_BACK, 0, clock_ms);
+        assert(cancelled && rs_drops == before + 1);
+    }
+    return rs_reject ? DJI_RSDK_CONNECT_REJECTED : DJI_RSDK_CONNECT_READY;
+}
 static bool write_book(const uint8_t data[REMOTE_BOOK_SIZE])
 {
     remote_book_t loaded;
@@ -277,9 +327,11 @@ int main(void)
     remote_app_init(&app, remote_defaults(), write_book, remote_ble_submit, clock_ms);
     remote_action(&app, UI_ADD, 0, clock_ms);
     schedule();
-    assert(app.found.count == 4 && app.found.dji_candidates);
+    assert(app.found.count == 5 && app.found.dji_candidates);
     assert(remote_same_peer(app.found.peers[2], peers[2]));
     remote_action(&app, UI_PICK, 0, clock_ms);
+    assert(app.page == PAGE_DJI && !claimed);
+    remote_action(&app, UI_DJI, 0, clock_ms);
     schedule();
     assert(!app.verified && !app.book.count);
     ++s_ble_profile.conn_id;
@@ -299,6 +351,7 @@ int main(void)
     schedule();
     assert(app.page == PAGE_SCAN && !app.scanning);
     remote_action(&app, UI_PICK, 1, ++clock_ms);
+    remote_action(&app, UI_DJI, 0, ++clock_ms);
     schedule();
     report(false, false);
     match(1);
@@ -462,5 +515,72 @@ int main(void)
     }
     assert(nano_actions == 20 && started == 20 && gp_actions == 22);
     puts("Remote transport (mock radio): 10 Action 2/Nano round trips, pairing guard and stale pushes passed.");
+    remote_action(&app, UI_BACK, 0, ++clock_ms);
+    schedule();
+    for (unsigned trial = 0; trial < 3; ++trial) {
+        rs_reject = trial == 0;
+        rs_cancel = trial == 1;
+        remote_action(&app, UI_ADD, 0, ++clock_ms);
+        schedule();
+        assert(app.page == PAGE_SCAN && app.found.count == 5);
+        remote_action(&app, UI_PICK, 4, ++clock_ms);
+        remote_action(&app, UI_DJI, 2, ++clock_ms);
+        assert(app.page == PAGE_DJI && !claimed);
+        remote_action(&app, UI_DJI, 1, ++clock_ms);
+        schedule();
+        if (rs_cancel) schedule(); /* Drain the retired generation's queued close. */
+        assert(!app.verified && app.book.count == 4 && !rs_actions);
+        if (trial < 2) assert(!selected_rs && !claimed && !protocol);
+    }
+    assert(app.session.state.pairing_code == 1420 && selected_rs && rs_pairings == 3);
+    for (unsigned i = 0; i < 10; ++i) {
+        assert(!app.verified && protocol && !selected_nano && !gp_open);
+        if (i) assert(!app.session.state.pairing_code);
+        remote_record(&app, ++clock_ms);
+        schedule();
+        assert(rs_actions == i * 2);
+        rs_notify();
+        remote_ble_poll(&app);
+        match(4);
+        assert(app.book.count == 5 && app.session.state.battery_valid);
+        for (unsigned key = 0; key < 2; ++key) {
+            remote_record(&app, ++clock_ms);
+            schedule();
+            assert(app.session.feedback.pending);
+            ++clock_ms;
+            rs_notify();
+            remote_ble_poll(&app);
+            assert(remote_confirmed(&app.session, clock_ms) == (key == 0));
+        }
+        remote_action(&app, UI_SWITCH, 2, ++clock_ms);
+        schedule();
+        schedule();
+        match(2);
+        assert(!protocol && !selected_rs);
+        rs_notify();
+        remote_ble_poll(&app);
+        match(2);
+        remote_action(&app, UI_SWITCH, 4, ++clock_ms);
+        schedule();
+        schedule();
+    }
+    assert(rs_actions == 20 && rs_pairings == 3 && rs_reopens == 10);
+    rs_notify();
+    remote_ble_poll(&app);
+    late = true;
+    remote_action(&app, UI_SWITCH, 2, ++clock_ms);
+    schedule();
+    assert(app.session.uncertain && !claimed && !gp_open && app.page == PAGE_OFFLINE);
+    late = false;
+    remote_action(&app, UI_RETRY, 0, ++clock_ms);
+    schedule();
+    rs_notify();
+    remote_ble_poll(&app);
+    match(4);
+    rs_timeout = true;
+    remote_record(&app, ++clock_ms);
+    schedule();
+    assert(app.session.uncertain && !claimed && !protocol && rs_actions == 21);
+    puts("Remote transport (mock radio): 10 R SDK/GoPro round trips, rejection, cancel and lost ACK passed.");
     return 0;
 }

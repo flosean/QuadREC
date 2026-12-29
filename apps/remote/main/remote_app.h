@@ -28,7 +28,7 @@ typedef struct {
     uint32_t scan_id;
     remote_link_t link;
     remote_ticket_t ticket;
-    bool auto_video;
+    bool auto_video, remembered;
     uint32_t id, value;
     remote_option_key_t option;
 } remote_job_t;
@@ -42,14 +42,14 @@ typedef struct {
 } remote_scan_t;
 
 typedef enum {
-    PAGE_HOME, PAGE_SCAN, PAGE_PAIR, PAGE_OFFLINE, PAGE_CAMERAS, PAGE_CLOSING,
+    PAGE_HOME, PAGE_SCAN, PAGE_DJI, PAGE_PAIR, PAGE_OFFLINE, PAGE_CAMERAS, PAGE_CLOSING,
     PAGE_MANAGE, PAGE_FORGET, PAGE_LOCAL, PAGE_SETTINGS, PAGE_INFO, PAGE_TEST, PAGE_CHOICES, PAGE_FAULT
 } remote_page_t;
 typedef enum {
     UI_NONE, UI_ADD, UI_PICK, UI_LOCK, UI_SWITCH, UI_RETRY, UI_LEAVE, UI_BACK, UI_CAMERAS,
     UI_UNLOCK, UI_LOCAL, UI_SLEEP, UI_LIGHT, UI_MANAGE, UI_ALIAS, UI_FORGET, UI_REMOVE,
     UI_SETTINGS, UI_INFO, UI_AUTO, UI_NEXT, UI_TEST, UI_POINT, UI_HOME, UI_GROUP, UI_VALUE, UI_RECOVER,
-    UI_RESTART
+    UI_RESTART, UI_DJI
 } remote_action_t;
 
 typedef struct {
