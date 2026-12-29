@@ -19,6 +19,10 @@ try {
     & cmd.exe /d /s /c $native
     if ($LASTEXITCODE -ne 0) { throw "Remote tests failed: $LASTEXITCODE" }
     $flags += ' /experimental:c11atomics /DQUADREC_SELECTED_LINK /D_CRT_SECURE_NO_WARNINGS /I../tests /I../components/quadrec_camera /I../main /I../components/dji_camera_sdk/logic'
+    $sources = $common + '../tests/remote_boot_test.c'
+    $native = 'call "{0}" >nul && cl {1} /Fe:remote_boot_test.exe {2} && .\remote_boot_test.exe' -f $vcvars, $flags, ($sources -join ' ')
+    & cmd.exe /d /s /c $native
+    if ($LASTEXITCODE -ne 0) { throw "Remote boot tests failed: $LASTEXITCODE" }
     $sources = @("$camera/dji/dji_duml.c", "$camera/dji/dji_action2_status.c", '../tests/dji_action2_test.c')
     $flags += ' /I../main/camera'
     $native = 'call "{0}" >nul && cl {1} /Fe:remote_action2_test.exe {2} && .\remote_action2_test.exe' -f $vcvars, $flags, ($sources -join ' ')

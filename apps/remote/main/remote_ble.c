@@ -11,6 +11,8 @@
 #include "data.h"
 #include "esp_log.h"
 #include "esp_random.h"
+#include "esp_heap_caps.h"
+#include "esp_gap_ble_api.h"
 #include "nvs.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
@@ -255,8 +257,15 @@ static void close_camera(bool requested)
                    .ok = !atomic_exchange(&overflow, false)};
     active = (remote_link_t){0};
     xQueueSend(events, &evt, portMAX_DELAY);
-    ESP_LOGI(TAG, "Closed generation %lu, stack remaining %u B", (unsigned long)evt.link.generation,
-             (unsigned)uxTaskGetStackHighWaterMark(NULL));
+#ifndef RR_REMOTE_TRANSPORT_TEST
+    nvs_stats_t stats;
+    int free_entries = nvs_get_stats(NULL, &stats) == ESP_OK ? (int)stats.available_entries : -1;
+    ESP_LOGI(TAG, "LINK_CLOSED g=%lu ms=%lu clean=%u tasks=%u heap=%u low=%u stack=%u nvs=%d bonds=%d",
+             (unsigned long)evt.link.generation, (unsigned long)board_millis(), (unsigned)evt.ok,
+             (unsigned)uxTaskGetNumberOfTasks(), (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
+             (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL),
+             (unsigned)uxTaskGetStackHighWaterMark(NULL), free_entries, esp_ble_get_bond_device_num());
+#endif
 }
 
 static void open_camera(remote_link_t link, bool remembered)
@@ -276,7 +285,8 @@ static void open_camera(remote_link_t link, bool remembered)
     ble_select_nano(nano());
     ble_select_rs(rsdk());
     ble_set_reconnect_target(link.peer.address, link.peer.type);
-    ESP_LOGI(TAG, "Opening selected device, generation %lu", (unsigned long)link.generation);
+    ESP_LOGI(TAG, "LINK_OPEN g=%lu ms=%lu protocol=%u", (unsigned long)link.generation,
+             (unsigned long)board_millis(), (unsigned)link.peer.protocol);
     if (gopro()) {
         if (remote_gopro_open(link.peer)) {
             connection = s_ble_profile.conn_id;
@@ -303,10 +313,11 @@ static bool link_ready(void)
 
 static void record(const remote_job_t *job)
 {
+    uint32_t dispatch = board_millis();
     event_t event = {.kind = SENT, .link = job->link, .ticket = job->ticket};
     if (!overflow && !ble_selected_cancelled() && remote_same_link(active, job->link) &&
         same_device() && link_ready() &&
-        remote_take_ticket(active, job->ticket, &consumed, board_millis())) {
+        remote_take_ticket(active, job->ticket, &consumed, dispatch)) {
         if (gopro()) {
             int result = remote_gopro_record(job->ticket);
             event.ok = result > 0;
@@ -322,8 +333,9 @@ static void record(const remote_job_t *job)
         }
     }
     event.ms = board_millis();
-    ESP_LOGI(TAG, "Request %lu submitted=%d after %lu ms", (unsigned long)job->ticket.id, event.ok,
-             (unsigned long)(event.ms - job->ticket.created_ms));
+    ESP_LOGI(TAG, "REC_JOB g=%lu id=%lu dispatch=%lu returned=%lu ok=%u",
+             (unsigned long)job->link.generation, (unsigned long)job->ticket.id,
+             (unsigned long)dispatch, (unsigned long)event.ms, (unsigned)event.ok);
     xQueueSend(events, &event, portMAX_DELAY);
 }
 
@@ -398,9 +410,17 @@ void remote_ble_poll(remote_app_t *app)
             if (app->page == PAGE_PAIR && remote_same_link(app->session.link, event.link))
                 app->session.state.pairing_code = event.camera.pairing_code;
             break;
-        case SAMPLE:
+        case SAMPLE: {
+            bool verifying = !app->verified, pending = app->session.feedback.pending;
             remote_camera(app, event.link, &event.camera, (remote_stamp_t){event.ms, event.sequence}, now);
+            if (!remote_same_link(app->session.link, event.link)) break;
+            if (verifying && app->verified)
+                ESP_LOGI(TAG, "LINK_READY g=%lu ms=%lu", (unsigned long)event.link.generation, (unsigned long)now);
+            if (pending && !app->session.feedback.pending && app->session.feedback.result == CAMERA_RECORD_OK)
+                ESP_LOGI(TAG, "REC_STATE g=%lu id=%lu confirmed=%lu", (unsigned long)event.link.generation,
+                         (unsigned long)app->session.request, (unsigned long)event.ms);
             break;
+        }
         case SENT:
             remote_accepted(app, event.ticket, event.ok, event.ms);
             break;

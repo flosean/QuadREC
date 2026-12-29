@@ -84,8 +84,10 @@ static void flush(lv_display_t *display, const lv_area_t *a, uint8_t *data)
     } else transfer_pending = transfer_started = true;
 }
 
-bool board_present_initial_frame(void)
+bool board_present_frame(void)
 {
+    wait_transfer(NULL);
+    transfer_started = false;
     lv_refr_now(NULL);
     wait_transfer(NULL);
     return transfer_started && !transfer_failed;
