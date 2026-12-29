@@ -235,8 +235,14 @@ void remote_action(remote_app_t *a, remote_action_t action, unsigned slot, uint3
         if (current(a, slot) && a->session.link.peer.protocol == CAMERA_PROTOCOL_DJI_ACTION2 &&
             can_edit(a, now)) {
             candidate.entries[slot].auto_video = !candidate.entries[slot].auto_video;
-            if (save(a, &candidate, now)) hint(a, candidate.entries[slot].auto_video ?
-                "拍照時按 REC 會轉錄影" : "請手動切回影片", now);
+            if (save(a, &candidate, now)) {
+                bool automatic = candidate.entries[slot].auto_video;
+                if (a->session.state.snapshot.photo_mode) {
+                    if (automatic) a->session.state.warnings &= ~CAMERA_WARN_MODE;
+                    else a->session.state.warnings |= CAMERA_WARN_MODE;
+                }
+                hint(a, automatic ? "拍照時按 REC 會轉錄影" : "請手動切回影片", now);
+            }
         }
         break;
     case UI_MANAGE:
@@ -282,7 +288,8 @@ void remote_action(remote_app_t *a, remote_action_t action, unsigned slot, uint3
             connect_target(a, a->session.link.peer, now);
         break;
     case UI_RECOVER:
-        if (a->verified && (!remote_status_known(&a->session, now) || a->session.uncertain))
+        if (a->verified && (!remote_status_known(&a->session, now) || a->session.uncertain ||
+                            remote_stalled(&a->session, now)))
             close_for(a, UI_RECOVER, 0, now);
         break;
     case UI_BACK:

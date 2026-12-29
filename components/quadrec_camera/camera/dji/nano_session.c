@@ -36,6 +36,12 @@ static struct {
     unsigned reply_count;
 } s;
 static bool s_pair_requested;
+#ifdef QUADREC_SELECTED_LINK
+/* Installed only between sessions, never changed while a callback can run. */
+static void (*s_observer)(uint32_t);
+static uint32_t s_requested_ms;
+void nano_session_observe(void (*callback)(uint32_t)) { s_observer = callback; }
+#endif
 static uint16_t s_seq;
 static duml_rx_t s_rx;
 static uint32_t s_rx_ms;
@@ -109,6 +115,9 @@ static void camera_status(const uint8_t *p, uint32_t now)
     v->video_mode = !playback && p[4] == 1 && p[57] == 1;
     strcpy(v->mode, playback ? "PLAYBACK" : p[4] > 1 ? "OTHER" : mode_name(p[57]));
     const uint8_t bits = p[0] & 0xc0;
+#ifdef QUADREC_SELECTED_LINK
+    v->photo_mode = !playback && p[4] == 0 && p[57] == 5 && bits == 0;
+#endif
     c->saving = bits == 0xc0 || bits == 0x40;
     c->recording = v->recording = v->video_mode && bits == 0x80;
     c->recording_valid = v->recording_valid = v->video_mode && (p[0] & 1) && !c->saving;
@@ -141,6 +150,9 @@ static void handle_frame(duml_frame_t f)
     bool config = cmd == 0x0099 && src == 0x28 && push && n >= VIDEO_NAME_END &&
         duml_le16(p + 13) == VIDEO_NAME_SIZE && !memcmp(p + 15, VIDEO_PARAM, VIDEO_NAME_SIZE);
     bool formatted = config && video_format(p, n, format);
+#ifdef QUADREC_SELECTED_LINK
+    bool sample = false;
+#endif
     portENTER_CRITICAL(&s_mux);
     if (s.state.phase == CAMERA_PHASE_VERIFYING && src == 7 &&
         cmd == 0x0745 && f.flags == 0xc0 && f.sequence == s.pair_seq && n >= 2) {
@@ -170,6 +182,9 @@ static void handle_frame(duml_frame_t f)
         }
     } else if (s.approved) {
         if (cmd == 0x0280 && (src & 31) == 1 && push) {
+#ifdef QUADREC_SELECTED_LINK
+            sample = true;
+#endif
             /* A short or disconnected status cannot extend a previous READY. */
             if (n >= 58 && (p[0] & 1)) camera_status(p, now);
             else {
@@ -191,6 +206,9 @@ static void handle_frame(duml_frame_t f)
     if (s.approved && s.state.phase == CAMERA_PHASE_VERIFYING)
         s.state.phase = CAMERA_PHASE_WAITING_STATUS;
     portEXIT_CRITICAL(&s_mux);
+#ifdef QUADREC_SELECTED_LINK
+    if (sample && s_observer) s_observer(now);
+#endif
 }
 
 static void notify(const uint8_t *data, size_t length)
@@ -218,12 +236,20 @@ static bool can_record(bool start, uint32_t now)
         (!start || !camera_start_blocked(CAMERA_PROTOCOL_DJI_NANO, &s.state.snapshot));
 }
 
+#ifdef QUADREC_SELECTED_LINK
+esp_err_t dji_nano_request_recording(bool start) { return nano_session_shutter(start, now_ms()); }
+esp_err_t nano_session_shutter(bool start, uint32_t requested_ms)
+#else
 esp_err_t dji_nano_request_recording(bool start)
+#endif
 {
     if (!connected()) return ESP_ERR_INVALID_STATE;
     portENTER_CRITICAL(&s_mux);
     bool ok = !s.state.command_pending && can_record(start, now_ms());
     if (ok && s.state.recording != start) {
+#ifdef QUADREC_SELECTED_LINK
+        s_requested_ms = requested_ms;
+#endif
         s.target = start;
         s.state.last_command_result = 0;
         s.state.command_pending = s.queued = true;
@@ -334,6 +360,9 @@ static bool service(uint32_t now, uint32_t *ping_ms, unsigned *setup)
     }
     if (s.queued) {
         bool allowed = can_record(s.target, now_ms());
+#ifdef QUADREC_SELECTED_LINK
+        allowed &= now_ms() - s_requested_ms < 1000;
+#endif
         if (!allowed || s.state.recording == s.target) {
             finish(allowed ? 0 : -1);
         } else {

@@ -75,10 +75,11 @@ static struct {
 } s_ble_profile;
 typedef struct { uint8_t address_type; bool target_service_found; int8_t rssi; } ble_diagnostics_t;
 static ble_diagnostics_t diag = {.target_service_found=true};
-static remote_peer_t peers[3] = {
+static remote_peer_t peers[4] = {
     {CAMERA_PROTOCOL_DJI_ACTION2, {1,2,3,4,5,6}, 0},
     {CAMERA_PROTOCOL_DJI_ACTION2, {1,2,3,4,5,7}, 1},
     {CAMERA_PROTOCOL_GOPRO, {1,2,3,4,5,8}, 1},
+    {CAMERA_PROTOCOL_DJI_NANO, {1,2,3,4,5,9}, 0},
 };
 static uint32_t clock_ms = 100;
 static unsigned started, stopped, opened, retired, waiting;
@@ -91,9 +92,9 @@ bool picker_begin(uint32_t now) { assert(now && !claimed); scanning = true; retu
 void picker_snapshot(picker_snapshot_t *s, uint32_t now)
 {
     assert(scanning && now == clock_ms);
-    *s = (picker_snapshot_t){.phase=PICK_READY, .count=3};
-    for (int i = 0; i < 3; ++i) {
-        s->peers[i].kind = i == 2 ? PICK_GOPRO : PICK_DJI;
+    *s = (picker_snapshot_t){.phase=PICK_READY, .count=4};
+    for (int i = 0; i < 4; ++i) {
+        s->peers[i].kind = i == 2 ? PICK_GOPRO : i == 3 ? PICK_NANO : PICK_DJI;
         memcpy(s->peers[i].key, peers[i].address, 6);
         s->peers[i].key[6] = peers[i].type;
         s->peers[i].rssi = -45;
@@ -205,6 +206,44 @@ int remote_gopro_poll(camera_controller_state_t *s, bool final)
     return 1;
 }
 
+typedef struct { uint32_t start; } nano_session_t;
+static bool selected_nano;
+static void (*notify_nano)(uint32_t);
+static unsigned nano_actions;
+static camera_controller_state_t nano_camera;
+static void ble_select_nano(bool yes) { assert(ble_selected_idle()); selected_nano = yes; }
+static void ble_set_notify_callback(void *callback) { assert(!callback); }
+static void ble_set_state_callback(void *callback) { assert(!callback); }
+static void nano_session_observe(void (*observer)(uint32_t)) { notify_nano = observer; }
+static void nano_session_reset(camera_phase_t phase, bool error)
+{
+    assert(!error && selected_nano);
+    nano_camera = (camera_controller_state_t){.protocol=CAMERA_PROTOCOL_DJI_NANO, .phase=phase};
+}
+static bool nano_identity(uint8_t id[16]) { memset(id, 42, 16); return true; }
+static bool nano_session_begin(nano_session_t *link, uint8_t id[16], bool save)
+{
+    assert(!save && id[0] == 42 && selected_nano && !cancelled);
+    link->start = clock_ms;
+    nano_camera.phase = CAMERA_PHASE_VERIFYING;
+    nano_camera.pairing_code = 4321;
+    return true;
+}
+static camera_phase_t nano_session_check(nano_session_t *link)
+{
+    assert(link->start && selected_nano);
+    return nano_camera.phase;
+}
+static bool nano_session_service(nano_session_t *link) { return link->start && selected_nano; }
+static void dji_nano_get_state(camera_controller_state_t *state) { *state = nano_camera; }
+static int nano_session_shutter(bool start, uint32_t created)
+{
+    assert(selected_nano && created && nano_camera.recording != start);
+    ++nano_actions;
+    nano_camera.recording = start;
+    return ESP_OK;
+}
+
 #include "../apps/remote/main/remote_ble.c"
 
 static remote_app_t app;
@@ -238,7 +277,7 @@ int main(void)
     remote_app_init(&app, remote_defaults(), write_book, remote_ble_submit, clock_ms);
     remote_action(&app, UI_ADD, 0, clock_ms);
     schedule();
-    assert(app.found.count == 3 && app.found.dji_candidates);
+    assert(app.found.count == 4 && app.found.dji_candidates);
     assert(remote_same_peer(app.found.peers[2], peers[2]));
     remote_action(&app, UI_PICK, 0, clock_ms);
     schedule();
@@ -379,5 +418,49 @@ int main(void)
     match(2);
     assert(remote_confirmed(&app.session, clock_ms) && gp_actions == 21);
     puts("Remote transport (mock radio): 10 DJI/GoPro round trips, final shutter race and missing ACK without replay passed.");
+    gp_silent = false;
+    remote_record(&app, ++clock_ms);
+    schedule();
+    assert(!gp_recording);
+    remote_action(&app, UI_ADD, 0, ++clock_ms);
+    schedule();
+    schedule();
+    assert(remote_same_peer(app.found.peers[3], peers[3]));
+    remote_action(&app, UI_PICK, 3, ++clock_ms);
+    schedule();
+    for (unsigned i = 0; i < 10; ++i) {
+        assert(selected_nano && !app.verified && app.session.state.pairing_code == 4321);
+        remote_record(&app, ++clock_ms);
+        clock_ms += 125;
+        schedule();
+        assert(nano_actions == i*2 && !app.verified);
+        nano_camera.phase = CAMERA_PHASE_READY;
+        nano_camera.recording_valid = nano_camera.link_connected = true;
+        notify_nano(++clock_ms);
+        remote_ble_poll(&app);
+        match(3);
+        for (int key = 0; key < 2; ++key) {
+            remote_record(&app, ++clock_ms);
+            schedule();
+            notify_nano(++clock_ms);
+            remote_ble_poll(&app);
+            assert(remote_confirmed(&app.session, clock_ms) == (key == 0));
+        }
+        remote_action(&app, UI_SWITCH, 0, ++clock_ms);
+        schedule();
+        schedule();
+        assert(!selected_nano && !app.verified);
+        nano_camera.recording = true;
+        notify_nano(++clock_ms);
+        remote_ble_poll(&app);
+        assert(!app.verified);
+        report(false, false);
+        match(0);
+        remote_action(&app, UI_SWITCH, 3, ++clock_ms);
+        schedule();
+        schedule();
+    }
+    assert(nano_actions == 20 && started == 20 && gp_actions == 22);
+    puts("Remote transport (mock radio): 10 Action 2/Nano round trips, pairing guard and stale pushes passed.");
     return 0;
 }

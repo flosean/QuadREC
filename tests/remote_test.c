@@ -457,6 +457,46 @@ static void menu_safety(void)
     assert(remote_confirmed(&app.session, 2900) && !app.session.state.snapshot.record_time_valid);
 }
 
+static bool has_element(remote_app_t *app, uint32_t now, const char *label, remote_action_t action)
+{
+    remote_scene_t scene;
+    remote_scene(&scene, app, now, 80);
+    for (unsigned i = 0; i < scene.count; ++i)
+        if (label ? !strcmp(scene.elements[i].text, label) : scene.elements[i].action == action) return true;
+    return false;
+}
+
+static void transitions(void)
+{
+    remote_app_t app;
+    remote_book_t book = remote_defaults();
+    assert(remote_remember(&book, front));
+    remote_app_init(&app, book, write_book, submit, 0);
+    remote_link_t link = job.link;
+    camera_controller_state_t c = {.protocol = front.protocol, .phase = CAMERA_PHASE_READY,
+        .link_connected = true, .recording_valid = true};
+    remote_camera(&app, link, &c, at(1), 1);
+    c.snapshot.starting = true;
+    c.recording_valid = false;
+    remote_camera(&app, link, &c, at(2), 2);
+    assert(has_element(&app, 3, "啟錄中", UI_NONE) && !has_element(&app, 3, NULL, UI_RECOVER));
+    assert(!remote_confirmed(&app.session, 3));
+    c.snapshot.starting = false;
+    c.saving = true;
+    remote_camera(&app, link, &c, at(400), 400);
+    assert(has_element(&app, 410, "儲存中", UI_NONE) && !has_element(&app, 410, NULL, UI_RECOVER));
+    remote_camera(&app, link, &c, at(12100), 12100);
+    assert(has_element(&app, 12105, NULL, UI_RECOVER));
+    c.saving = false;
+    c.recording = c.recording_valid = true;
+    remote_camera(&app, link, &c, at(12200), 12200);
+    c.recording = false;
+    remote_camera(&app, link, &c, at(12300), 12300);
+    assert(has_element(&app, 12400, "錄影已停止", UI_NONE));
+    remote_camera(&app, link, &c, at(14500), 14500);
+    assert(!has_element(&app, 14500, "錄影已停止", UI_NONE));
+}
+
 static void photo_and_timeout(void)
 {
     remote_app_t app;
@@ -590,6 +630,7 @@ int main(void)
     preferences();
     touchscreen();
     menu_safety();
+    transitions();
     photo_and_timeout();
     stuck_close();
     preset_readback();

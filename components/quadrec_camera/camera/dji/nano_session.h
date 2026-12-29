@@ -18,6 +18,10 @@ camera_phase_t nano_session_check(nano_session_t *link);
 bool nano_session_service(nano_session_t *link);
 void nano_session_saved(void);
 bool nano_take_pair_request(void);
+#ifdef QUADREC_SELECTED_LINK
+void nano_session_observe(void (*callback)(uint32_t));
+esp_err_t nano_session_shutter(bool start, uint32_t requested_ms);
+#endif
 
 void dji_nano_request_pairing(void);
 esp_err_t dji_nano_request_recording(bool start);

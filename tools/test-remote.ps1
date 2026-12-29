@@ -25,6 +25,10 @@ try {
     & cmd.exe /d /s /c $native
     if ($LASTEXITCODE -ne 0) { throw "Remote Action 2 tests failed: $LASTEXITCODE" }
     $flags += ' /I../components/dji_camera_sdk/ble'
+    $sources = @("$camera/dji/dji_duml.c", '../tests/dji_nano_test.c')
+    $native = 'call "{0}" >nul && cl {1} /I{2}/dji /Fe:remote_nano_test.exe {3} && .\remote_nano_test.exe' -f $vcvars, $flags, $camera, ($sources -join ' ')
+    & cmd.exe /d /s /c $native
+    if ($LASTEXITCODE -ne 0) { throw "Remote Nano tests failed: $LASTEXITCODE" }
     $sources = $common + '../tests/remote_ble_test.c'
     $native = 'call "{0}" >nul && cl {1} /Fe:remote_ble_test.exe {2} && .\remote_ble_test.exe' -f $vcvars, $flags, ($sources -join ' ')
     & cmd.exe /d /s /c $native

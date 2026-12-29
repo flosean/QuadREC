@@ -121,6 +121,9 @@ static void finder(remote_scene_t *s, const remote_app_t *a, uint32_t now)
     const bool fresh = remote_status_known(link, now);
     const bool rec = remote_confirmed(link, now);
     const bool busy = link->queued || link->feedback.pending || c->command_pending || v->starting;
+    const bool stalled = remote_stalled(link, now);
+    const bool recent = link->reported && now - link->report_ms < 5000;
+    const bool photo = fresh && v->photo_mode && !rec;
     const bool starting = link->queued ? link->requested_start :
                           link->feedback.pending ? link->feedback.target : v->starting;
     unsigned tone = rec ? RED : busy || !fresh || c->saving ? AMBER : MINT;
@@ -153,8 +156,10 @@ static void finder(remote_scene_t *s, const remote_app_t *a, uint32_t now)
         element(s, BOX, i & 1 ? x - short_edge : x, i & 2 ? y - long_edge : y,
                 short_edge, long_edge, rec ? RED : LINES);
     }
-    const char *status = a->applying ? "正在套用設定" : !fresh ? "等候相機回報" : c->saving ? "儲存中" :
+    const char *status = a->applying ? "正在套用設定" :
+                         stalled || !recent ? "請確認相機狀態" : c->saving ? "儲存中" :
                          busy ? (starting ? "啟錄中" : "停止中") :
+                         !fresh ? "等候相機回報" :
                          rec && c->record_result == CAMERA_RECORD_STOP_FAILED ? "仍在錄影" :
                          rec ? (v->record_time_estimated ? "錄影中  /  估計時間" : "錄影中") :
                          c->warnings & CAMERA_WARN_SD_MISSING ? "未插入記憶卡" :
@@ -162,20 +167,22 @@ static void finder(remote_scene_t *s, const remote_app_t *a, uint32_t now)
                          c->warnings & CAMERA_STORAGE_WARNINGS ? "請檢查儲存空間" :
                          c->warnings & CAMERA_WARN_HOT ? "相機過熱" :
                          c->record_result == CAMERA_RECORD_START_FAILED ? "未能開始錄影" :
-                         c->record_result == CAMERA_RECORD_UNEXPECTED_STOP ? "錄影已停止" :
+                         c->record_result == CAMERA_RECORD_UNEXPECTED_STOP &&
+                         now - link->stopped_ms < 2200 ? "錄影已停止" :
                          v->photo_mode ? "拍照模式" : "待機  /  還可錄";
     if (!busy && !rec && ((c->warnings & (CAMERA_STORAGE_WARNINGS | CAMERA_WARN_HOT)) ||
         c->record_result == CAMERA_RECORD_START_FAILED)) tone = AMBER;
     text(s, LABEL, 40, 72, 400, 54, tone, status);
-    duration(timer, fresh && !c->saving && (rec ? v->record_time_valid : v->remain_time_valid),
+    duration(timer, fresh && !photo && !c->saving && (rec ? v->record_time_valid : v->remain_time_valid),
              rec ? v->record_time : v->remain_time);
     text(s, DIGITS, 24, 113, 432, 155, WHITE, timer);
 
-    const char *format = fresh && v->parameters_valid ? v->parameters : fresh && v->photo_mode ?
-                         "拍照模式" : "拍攝資訊";
+    const char *format = photo ? (slot != REMOTE_NONE && a->book.entries[slot].auto_video ?
+                         "按 REC 會轉錄影" : "請先切回影片模式") :
+                         fresh && v->parameters_valid ? v->parameters : "拍攝資訊";
     if (a->save_error) format = "已連線，未儲存";
     if (a->hint) format = a->hint;
-    bool shortcut = a->options.count && a->options.items[0].writable && !a->hint && !a->save_error &&
+    bool shortcut = !photo && a->options.count && a->options.items[0].writable && !a->hint && !a->save_error &&
                     !busy && !rec && !a->locked && !a->applying && !c->saving && fresh;
     if (shortcut) {
         tile(s, 24, 278, 432, 78, GREEN, WHITE, "", UI_GROUP, 0);
@@ -186,7 +193,8 @@ static void finder(remote_scene_t *s, const remote_app_t *a, uint32_t now)
              a->locked || busy || rec || c->saving || a->applying ? UI_NONE : UI_INFO, 0);
     }
     if (a->locked) tile(s, 24, 369, 432, 84, DARK, DIM, "長按解除鎖定", UI_UNLOCK, 0);
-    else if ((!fresh || link->uncertain) && !link->queued && !link->feedback.pending)
+    else if ((stalled || link->uncertain || (!fresh && !(recent && (busy || c->saving)))) &&
+             !link->queued && !link->feedback.pending)
         tile(s, 24, 369, 432, 84, TILE, AMBER, "中斷並檢查連線", UI_RECOVER, 0);
     else if (busy || c->saving || a->applying) line(s, 389, AMBER, "等待相機確認");
     else if (rec) {
@@ -290,6 +298,10 @@ void remote_scene(remote_scene_t *s, const remote_app_t *a, uint32_t now, int po
         device_id(buf, sizeof(buf), a->session.link.peer);
         message(s, buf, "首次配對請在相機上確認");
         if (a->session.link.peer.protocol == CAMERA_PROTOCOL_DJI_ACTION2) line(s, 240, MINT, "配對碼   5160");
+        else if (a->session.state.pairing_code) {
+            snprintf(buf, sizeof(buf), "配對碼   %04u", (unsigned)a->session.state.pairing_code);
+            line(s, 240, MINT, buf);
+        }
         tile(s, 24, 366, 432, 84, DARK, DIM, "取消", UI_BACK, 0);
         break;
     case PAGE_CLOSING:

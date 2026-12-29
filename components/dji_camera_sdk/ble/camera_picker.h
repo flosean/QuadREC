@@ -12,7 +12,7 @@ typedef enum {
 enum { PICK_LIMIT = 8 };
 /* Advertisement family only. Authentication and the first status report
  * determine whether the selected camera is actually supported. */
-enum { PICK_DJI = 1, PICK_GOPRO = 2 };
+enum { PICK_DJI = 1, PICK_GOPRO = 2, PICK_NANO = 3 };
 typedef struct { uint8_t key[7], kind; int rssi; char name[25]; } picker_peer_t;
 typedef struct {
     picker_phase_t phase;

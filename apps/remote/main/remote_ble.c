@@ -6,7 +6,10 @@
 #include "connect_logic.h"
 #include "camera_picker.h"
 #include "dji_action2.h"
+#include "nano_session.h"
 #include "esp_log.h"
+#include "esp_random.h"
+#include "nvs.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
 #include "freertos/task.h"
@@ -16,7 +19,7 @@
 
 #define TAG "remote_ble"
 enum { EVENT_CAPACITY = 12 };
-typedef enum { DISCOVERY, SAMPLE, SENT, CLOSED } event_kind_t;
+typedef enum { DISCOVERY, PAIR_CODE, SAMPLE, SENT, CLOSED } event_kind_t;
 typedef struct {
     event_kind_t kind;
     remote_link_t link;
@@ -36,8 +39,11 @@ static atomic_bool available, overflow, gopro_ready;
 static remote_link_t active;
 static uint16_t connection;
 static uint32_t consumed;
+static nano_session_t nano_link;
+static uint32_t nano_step_ms;
 
 static bool gopro(void) { return active.peer.protocol == CAMERA_PROTOCOL_GOPRO; }
+static bool nano(void) { return active.peer.protocol == CAMERA_PROTOCOL_DJI_NANO; }
 
 static bool same_device(void)
 {
@@ -52,7 +58,7 @@ static bool same_device(void)
 static void sample(uint32_t ms)
 {
     static uint32_t sequence;
-    if (gopro() || !same_device()) return;
+    if (active.peer.protocol != CAMERA_PROTOCOL_DJI_ACTION2 || !same_device()) return;
     dji_action2_state_t status;
     dji_action2_get_state(&status);
     if (status.stage != DJI_ACTION2_READY) return;
@@ -64,6 +70,56 @@ static void sample(uint32_t ms)
         .rssi = status.rssi, .snapshot = status.snapshot,
     }};
     if (xQueueSend(events, &event, 0) != pdPASS) overflow = true;
+}
+
+static void nano_sample(uint32_t ms)
+{
+    static uint32_t sequence;
+    if (!nano() || !same_device()) return;
+    event_t event = {.kind = SAMPLE, .link = active, .ms = ms, .sequence = ++sequence};
+    dji_nano_get_state(&event.camera);
+    if (xQueueSend(events, &event, 0) != pdPASS) overflow = true;
+}
+
+#ifndef RR_REMOTE_TRANSPORT_TEST
+/* Pairing identity belongs to this controller. Never read or overwrite
+ * Flight's target. Preserve a malformed or unreadable ID for recovery. */
+static bool nano_identity(uint8_t id[16])
+{
+    nvs_handle_t ns;
+    if (nvs_open("remote_nano", NVS_READWRITE, &ns) != ESP_OK) return false;
+    size_t size = 16;
+    esp_err_t result = nvs_get_blob(ns, "id", id, &size);
+    if (result == ESP_ERR_NVS_NOT_FOUND) {
+        esp_fill_random(id, 16);
+        result = nvs_set_blob(ns, "id", id, 16);
+        if (result == ESP_OK) result = nvs_commit(ns);
+    } else if (result == ESP_OK && size != 16) result = ESP_ERR_INVALID_SIZE;
+    nvs_close(ns);
+    return result == ESP_OK;
+}
+#endif
+
+static bool begin_nano(void)
+{
+    uint8_t id[16];
+    if (!nano_identity(id)) return false;
+    nano_session_reset(CAMERA_PHASE_INITIALIZING, false);
+    if (!nano_session_begin(&nano_link, id, false)) return false;
+    nano_step_ms = board_millis();
+    event_t event = {.kind = PAIR_CODE, .link = active};
+    dji_nano_get_state(&event.camera);
+    return xQueueSend(events, &event, 0) == pdPASS;
+}
+
+static bool service_nano(void)
+{
+    uint32_t now = board_millis();
+    if (ble_selected_cancelled() || now - nano_step_ms < 120) return true;
+    nano_step_ms = now;
+    camera_phase_t phase = nano_session_check(&nano_link);
+    return phase != CAMERA_PHASE_RECONNECTING && phase != CAMERA_PHASE_PAIR_REJECTED &&
+           phase != CAMERA_PHASE_SUBSCRIBE_FAILED && nano_session_service(&nano_link);
 }
 
 static void scan(uint32_t id)
@@ -84,7 +140,8 @@ static void scan(uint32_t id)
             for (unsigned i = 0; i < snapshot.count && i < 8; ++i) {
                 const picker_peer_t *p = &snapshot.peers[i];
                 remote_peer_t *peer = &event.scan.peers[event.scan.count++];
-                peer->protocol = p->kind == PICK_GOPRO ? CAMERA_PROTOCOL_GOPRO : CAMERA_PROTOCOL_DJI_ACTION2;
+                peer->protocol = p->kind == PICK_GOPRO ? CAMERA_PROTOCOL_GOPRO :
+                                 p->kind == PICK_NANO ? CAMERA_PROTOCOL_DJI_NANO : CAMERA_PROTOCOL_DJI_ACTION2;
                 memcpy(peer->address, p->key, 6);
                 peer->type = p->key[6];
                 event.scan.rssi[i] = (int8_t)p->rssi;
@@ -124,6 +181,12 @@ static void close_camera(bool requested)
         vTaskDelay(pdMS_TO_TICKS(20));
     }
     if (gopro()) remote_gopro_retire();
+    else if (nano()) {
+        ble_set_notify_callback(NULL);
+        ble_set_state_callback(NULL);
+        nano_session_reset(CAMERA_PHASE_RECONNECTING, false);
+        ble_select_nano(false);
+    }
     else {
         dji_action2_detach();
         dji_action2_reset();
@@ -139,7 +202,8 @@ static void close_camera(bool requested)
 
 static void open_camera(remote_link_t link)
 {
-    if ((link.peer.protocol != CAMERA_PROTOCOL_DJI_ACTION2 && link.peer.protocol != CAMERA_PROTOCOL_GOPRO) ||
+    if ((link.peer.protocol != CAMERA_PROTOCOL_DJI_ACTION2 && link.peer.protocol != CAMERA_PROTOCOL_GOPRO &&
+         link.peer.protocol != CAMERA_PROTOCOL_DJI_NANO) ||
         !ble_selected_idle() ||
         picker_link_begin(false, NULL) != PICK_NORMAL) {
         event_t evt = {.kind = CLOSED, .link = link, .ok = true};
@@ -149,6 +213,7 @@ static void open_camera(remote_link_t link)
     active = link;
     consumed = 0;
     dji_action2_reset();
+    ble_select_nano(nano());
     ble_set_reconnect_target(link.peer.address, link.peer.type);
     ESP_LOGI(TAG, "Opening selected device, generation %lu", (unsigned long)link.generation);
     if (gopro()) {
@@ -161,7 +226,8 @@ static void open_camera(remote_link_t link)
         }
     } else if (!ble_selected_cancelled() && connect_logic_ble_connect(true) == 0) {
         connection = s_ble_profile.conn_id;
-        if (same_device() && !ble_selected_cancelled() && dji_action2_begin_selected() == ESP_OK) return;
+        if (same_device() && !ble_selected_cancelled() &&
+            (nano() ? begin_nano() : dji_action2_begin_selected() == ESP_OK)) return;
     }
     close_camera(false);
 }
@@ -176,6 +242,8 @@ static void record(const remote_job_t *job)
             int result = remote_gopro_record(job->ticket);
             event.ok = result > 0;
             if (result < 0) overflow = true; /* Uncertain. Retire, never repeat. */
+        } else if (nano()) {
+            event.ok = nano_session_shutter(job->ticket.start, job->ticket.created_ms) == ESP_OK;
         } else {
             event.ok = dji_action2_set_recording(job->ticket.start, job->auto_video) == ESP_OK;
         }
@@ -207,9 +275,11 @@ static void worker(void *arg)
             default: break;
             }
         }
-        if (active.generation && (overflow || !same_device() ||
-            (gopro() ? !poll_gopro(false) : connect_logic_get_state() != BLE_CONNECTED)))
-            close_camera(false);
+        if (!active.generation) continue;
+        bool live = !overflow && same_device();
+        if (live && gopro()) live = poll_gopro(false);
+        else if (live) live = connect_logic_get_state() == BLE_CONNECTED && (!nano() || service_nano());
+        if (!live) close_camera(false);
     }
 }
 
@@ -223,6 +293,7 @@ bool remote_ble_init(void)
     if (!ble_client_registered() || !remote_gopro_init()) return false;
     dji_action2_init(receive_camera_disconnect_handler);
     dji_action2_observe(sample);
+    nano_session_observe(nano_sample);
     available = xTaskCreate(worker, "remote_ble", 8192, NULL, 4, NULL) == pdPASS;
     return available;
 }
@@ -245,6 +316,10 @@ void remote_ble_poll(remote_app_t *app)
         switch (event.kind) {
         case DISCOVERY:
             remote_discovered(app, event.scan_id, event.ok ? &event.scan : NULL, now);
+            break;
+        case PAIR_CODE:
+            if (app->page == PAGE_PAIR && remote_same_link(app->session.link, event.link))
+                app->session.state.pairing_code = event.camera.pairing_code;
             break;
         case SAMPLE:
             remote_camera(app, event.link, &event.camera, (remote_stamp_t){event.ms, event.sequence}, now);

@@ -29,6 +29,7 @@ typedef struct {
     camera_controller_state_t state;
     recording_feedback_t feedback;
     uint32_t report_ms, report_sequence, request, queued_ms;
+    uint32_t transition_ms, stopped_ms;
     bool connected, queued, requested_start, draining, uncertain, reported;
 } remote_session_t;
 
@@ -40,6 +41,7 @@ bool remote_begin(remote_session_t *s, remote_peer_t peer);
 /* Use the time of the camera sample. Polling a snapshot cannot renew it. */
 bool remote_report(remote_session_t *s, remote_link_t link, const camera_controller_state_t *status, remote_stamp_t stamp);
 bool remote_status_known(const remote_session_t *s, uint32_t now);
+bool remote_stalled(const remote_session_t *s, uint32_t now);
 bool remote_shutter(remote_session_t *s, uint32_t now, remote_ticket_t *out);
 bool remote_sent(remote_session_t *s, remote_ticket_t ticket, bool accepted, uint32_t now);
 bool remote_confirmed(const remote_session_t *s, uint32_t now);

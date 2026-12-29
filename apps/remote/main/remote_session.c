@@ -53,12 +53,25 @@ bool remote_status_known(const remote_session_t *s, uint32_t now)
     return s->connected && s->reported && !s->draining && known(&s->state) && now - s->report_ms < 5000;
 }
 
+static bool transitioning(const camera_controller_state_t *c)
+{
+    return c->snapshot.starting || c->saving || c->command_pending;
+}
+
+bool remote_stalled(const remote_session_t *s, uint32_t now)
+{
+    return s->connected && s->reported && transitioning(&s->state) &&
+           now - s->transition_ms >= 12000;
+}
+
 bool remote_report(remote_session_t *s, remote_link_t link, const camera_controller_state_t *status, remote_stamp_t stamp)
 {
     uint32_t sample_ms = stamp.ms;
     if (!matches(s, link) || status->protocol != link.peer.protocol ||
         (s->reported && ((int32_t)(sample_ms - s->report_ms) < 0 ||
                          (int32_t)(stamp.sequence - s->report_sequence) <= 0))) return false;
+    if (transitioning(status) && !transitioning(&s->state)) s->transition_ms = sample_ms;
+    bool already_stopped = s->state.record_result == CAMERA_RECORD_UNEXPECTED_STOP;
     s->reported = true;
     s->report_sequence = stamp.sequence;
     s->report_ms = sample_ms;
@@ -73,6 +86,8 @@ bool remote_report(remote_session_t *s, remote_link_t link, const camera_control
     if (known(status)) s->uncertain = false;
     if (!s->queued && (!s->feedback.pending || (int32_t)(sample_ms - s->feedback.requested_ms) > 0))
         recording_feedback_apply(&s->feedback, sample_ms, &s->state);
+    if (!already_stopped && s->state.record_result == CAMERA_RECORD_UNEXPECTED_STOP)
+        s->stopped_ms = sample_ms;
     return true;
 }
 

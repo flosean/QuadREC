@@ -415,6 +415,9 @@ static void gap_event_handler(esp_gap_ble_cb_event_t event, esp_ble_gap_cb_param
     uint8_t candidate = result && bsp_link_is_dji_camera_adv(param) ? PICK_DJI : 0;
 #ifdef QUADREC_SELECTED_LINK
     const ble_delegate_t *handler = s_delegate;
+    if (result && (nano_scan_matches(param->scan_rst.ble_adv, param->scan_rst.adv_data_len) ||
+                   nano_scan_matches(param->scan_rst.ble_adv + param->scan_rst.adv_data_len,
+                                     param->scan_rst.scan_rsp_len))) candidate = PICK_NANO;
     if (handler && result && !candidate &&
         handler->candidate(param->scan_rst.ble_adv, param->scan_rst.adv_data_len)) candidate = PICK_GOPRO;
 #endif
