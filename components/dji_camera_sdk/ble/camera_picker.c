@@ -12,14 +12,12 @@ static portMUX_TYPE mux = portMUX_INITIALIZER_UNLOCKED;
 #define UNLOCK() ((void)0)
 #endif
 
-enum { LIMIT = 8 };
-typedef struct { uint8_t key[7]; int rssi; char name[25]; } candidate_t;
 static struct {
     picker_phase_t phase;
     bool link, scanning, unavailable;
     uint32_t id, started, radio_started;
     unsigned count, slot;
-    candidate_t list[LIMIT];
+    picker_peer_t list[PICK_LIMIT];
 } pick;
 
 static bool pairing(void) { return pick.phase == PICK_QUEUED || pick.phase == PICK_PAIRING; }
@@ -87,7 +85,7 @@ static void observe(const uint8_t address[6], uint8_t type, int rssi,
                     const uint8_t *data, size_t adv, size_t rsp)
 {
     if (type > 1 || rssi < -127 || rssi > 20 || !memcmp(address, (uint8_t[6]){0}, 6)) return;
-    candidate_t item = {.rssi = rssi};
+    picker_peer_t item = {.rssi = rssi};
     memcpy(item.key, address, 6);
     item.key[6] = type;
     read_name(item.name, data, adv);
@@ -103,8 +101,8 @@ static void observe(const uint8_t address[6], uint8_t type, int rssi,
         }
         i = 0;
         while (i < pick.count && pick.list[i].rssi >= rssi) ++i;
-        if (i < LIMIT) {
-            if (pick.count < LIMIT) ++pick.count;
+        if (i < PICK_LIMIT) {
+            if (pick.count < PICK_LIMIT) ++pick.count;
             memmove(&pick.list[i+1], &pick.list[i], (pick.count - i - 1) * sizeof(item));
             pick.list[i] = item;
         }
@@ -168,11 +166,8 @@ void picker_tick(uint32_t now)
     UNLOCK();
 }
 
-int picker_report(char *out, size_t size, uint32_t now)
+void picker_snapshot(picker_snapshot_t *snapshot, uint32_t now)
 {
-    static const char *const states[] = {"idle","waiting","scanning","ready","queued","pairing",
-                                         "saved","failed","scan_error","save_error"};
-    candidate_t snapshot[LIMIT];
     picker_tick(now);
     LOCK();
     bool start = pick.phase == PICK_WAITING && !pick.link && !pick.scanning;
@@ -181,18 +176,27 @@ int picker_report(char *out, size_t size, uint32_t now)
         pick.scanning = true;
         pick.radio_started = pick.started = now;
     }
-    unsigned count = pick.phase == PICK_READY ? pick.count : 0;
-    memcpy(snapshot, pick.list, count * sizeof(*snapshot));
-    picker_phase_t phase = pick.phase;
-    unsigned long id = pick.id;
+    snapshot->count = pick.phase == PICK_READY ? pick.count : 0;
+    memcpy(snapshot->peers, pick.list, snapshot->count * sizeof(*pick.list));
+    snapshot->phase = pick.phase;
+    snapshot->id = pick.id;
     UNLOCK();
 #ifdef ESP_PLATFORM
-    if (start && esp_ble_gap_set_scan_params(&params) != ESP_OK) { scan_end(false); phase = PICK_SCAN_ERROR; }
+    if (start && esp_ble_gap_set_scan_params(&params) != ESP_OK) { scan_end(false); snapshot->phase = PICK_SCAN_ERROR; }
 #endif
-    int n = snprintf(out, size, "{\"id\":%lu,\"state\":\"%s\",\"cameras\":[", id, states[phase]);
-    for (unsigned i = 0; i < count; ++i) {
+}
+
+int picker_report(char *out, size_t size, uint32_t now)
+{
+    static const char *const states[] = {"idle","waiting","scanning","ready","queued","pairing",
+                                         "saved","failed","scan_error","save_error"};
+    picker_snapshot_t snapshot;
+    picker_snapshot(&snapshot, now);
+    int n = snprintf(out, size, "{\"id\":%lu,\"state\":\"%s\",\"cameras\":[",
+                     (unsigned long)snapshot.id, states[snapshot.phase]);
+    for (unsigned i = 0; i < snapshot.count; ++i) {
         if (n < 0 || (size_t)n >= size) return -1;
-        candidate_t *c = &snapshot[i];
+        picker_peer_t *c = &snapshot.peers[i];
         n += snprintf(out+n, size-n, "%s{\"name\":\"%s\",\"address\":\"%02X:%02X:%02X:%02X:%02X:%02X\","
                       "\"type\":%u,\"rssi\":%d}", i ? "," : "", c->name, c->key[0], c->key[1],
                       c->key[2], c->key[3], c->key[4], c->key[5], c->key[6], c->rssi);

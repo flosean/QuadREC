@@ -9,6 +9,16 @@ typedef enum {
     PICK_IDLE, PICK_WAITING, PICK_SCANNING, PICK_READY, PICK_QUEUED, PICK_PAIRING,
     PICK_SAVED, PICK_FAILED, PICK_SCAN_ERROR, PICK_SAVE_ERROR
 } picker_phase_t;
+enum { PICK_LIMIT = 8 };
+typedef struct { uint8_t key[7]; int rssi; char name[25]; } picker_peer_t;
+typedef struct {
+    picker_phase_t phase;
+    uint32_t id;
+    unsigned count;
+    picker_peer_t peers[PICK_LIMIT];
+} picker_snapshot_t;
+/* Poll the scan once. Only peers[0..count) from a READY list are selectable. */
+void picker_snapshot(picker_snapshot_t *snapshot, uint32_t now);
 bool picker_begin(uint32_t now);
 void picker_cancel(void);
 int picker_report(char *out, size_t size, uint32_t now);

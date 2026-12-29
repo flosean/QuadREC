@@ -33,6 +33,11 @@ int main(void)
     observe(a, 1, -5, adv, 3, 6);
     assert(pick.count == 2 && pick.list[0].key[6] == 0 && pick.list[1].rssi == -44);
     check(8, "ready");
+    picker_snapshot_t ready;
+    picker_snapshot(&ready, 8);
+    assert(ready.phase == PICK_READY && ready.count == 2 && ready.id == pick.id);
+    assert(ready.peers[0].key[6] == 0 && ready.peers[1].key[6] == 1);
+    assert(ready.peers[1].rssi == -44 && !strcmp(ready.peers[1].name, "A???"));
     assert(strstr(report, "A???") && strstr(report, "01:00:00:00:00:00"));
     assert(!picker_choose(pick.id-1, 1, 8) && !picker_choose(pick.id, 2, 8));
     assert(picker_choose(pick.id, 1, 8) && !picker_begin(8));
@@ -59,6 +64,8 @@ int main(void)
     assert(picker_report(report, 25, 101) < 0);
     assert(!picker_choose(pick.id, 0, 60000));
     check(60000, "idle");
+    picker_snapshot(&ready, 60000);
+    assert(ready.phase == PICK_IDLE && ready.count == 0);
     assert(picker_begin(0));
     check(0, "scanning");
     check(12001, "scan_error");
