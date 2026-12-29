@@ -66,7 +66,7 @@ The S3 uses a 16 MiB flash layout with two 0x7f0000 application slots. An applic
 
 ## Software verification
 
-The [Flight 2.0.0 release](verification-status.md) and Remote development builds have separate test results. The public installer serves Flight only.
+The [Flight 2.0.1 release](verification-status.md) and Remote development builds have separate test results. The public installer serves Flight only.
 
 - The S3 firmware built with ESP-IDF 5.5.5 from the workspace and a clean source export. Each image passed its own package and ELF checks. The Windows builds produced identical results for all 22 simulator screenshots.
 - Seven native programs cover the controller and transports, including 26 startup scenarios. A mock radio ran 20 Action 2 start/stop cycles and ten round trips each for two Action 2 cameras, Action 2/GoPro, Action 2/Nano and R SDK/GoPro.

@@ -5,6 +5,7 @@
 #define RR_ACTION2_HOST_TEST
 #include "camera_controller_test_platform.h"
 #include "camera/dji/dji_action2_status.h"
+#include "camera/dji/action2_profiles.h"
 
 #define ESP_ERR_INVALID_SIZE 0x104
 #undef ESP_LOGI
@@ -20,10 +21,14 @@ static unsigned cycles, starts, stops, switches, sessions;
 static uint16_t pair_seq, mode_seq, record_seq;
 static uint8_t camera_mode, status, after_switch;
 static bool reject_write, fail_commit;
+static bool silent_link, heartbeat_only, fail_close;
+static unsigned close_count;
 static enum { SPACE_OK, SPACE_FULL, SPACE_FAILED, SPACE_SILENT, SPACE_INVALID } space_result;
 static unsigned space_reads;
 static bool simulate_boot;
-static uint8_t staged[7], persisted[7];
+static uint8_t staged[sizeof(action2_profiles_t)], persisted[sizeof(action2_profiles_t)];
+static uint8_t factory[6] = {1,2,3,4,5,6};
+static int esp_efuse_mac_get_default(uint8_t *mac) { memcpy(mac, factory, 6); return ESP_OK; }
 static unsigned profile_writes;
 static uint8_t switched_mode;
 static enum { MODE_OK, MODE_WRITE_FAILED, MODE_REJECTED } mode_error;
@@ -32,7 +37,12 @@ static jmp_buf pause_worker;
 TickType_t xTaskGetTickCount(void) { return tick; }
 int64_t esp_timer_get_time(void) { return (int64_t)tick * 1000; }
 connect_state_t connect_logic_get_state(void) { return BLE_CONNECTED; }
-int connect_logic_ble_disconnect(void) { disconnect_cb(); return 0; }
+int connect_logic_ble_disconnect(void) {
+    ++close_count;
+    if (fail_close) return -1;
+    disconnect_cb();
+    return 0;
+}
 void ble_get_diagnostics(ble_diagnostics_t *d) { *d = (ble_diagnostics_t){.address_type=1, .rssi=-60}; }
 void ble_set_reconnect_target(const uint8_t *p, uint8_t type) {
     assert((!memcmp(p, s_ble_profile.remote_bda, 6) && type == 1) ||
@@ -40,7 +50,8 @@ void ble_set_reconnect_target(const uint8_t *p, uint8_t type) {
 }
 static void ble_set_notify_callback(void (*cb)(const uint8_t *, size_t)) { notify = cb; }
 static void ble_set_state_callback(void (*cb)(void)) { disconnect_cb = cb; }
-static int ble_read(uint16_t conn, uint16_t h) { assert(conn == 4 && (h == 10 || h == 20)); return ESP_OK; }
+static unsigned debug_read_count;
+static int ble_read(uint16_t conn, uint16_t h) { assert(conn == 4 && (h == 10 || h == 20)); ++debug_read_count; return ESP_OK; }
 static int ble_register_notify(uint16_t conn, uint16_t h) { assert(conn == 4 && h == 20); return ESP_OK; }
 static int ble_write_with_response(uint16_t conn, uint16_t h, const uint8_t *p, size_t n) {
     assert(conn == 4 && h == 10 && n == 2 && p[0] == 1 && p[1] == 0);
@@ -54,27 +65,27 @@ void nvs_close(nvs_handle_t h) { assert(h == 1); }
 int nvs_commit(nvs_handle_t h) {
     assert(h == 1);
     if (fail_commit) return ESP_FAIL;
-    memcpy(persisted, staged, 7);
+    memcpy(persisted, staged, sizeof(staged));
     return ESP_OK;
 }
 int nvs_set_blob(nvs_handle_t h, const char *key, const void *p, size_t n) {
-    assert(h == 1 && !strcmp(key, "a2_target") && n == 7 && !memcmp(p, s_ble_profile.remote_bda, 6));
-    assert(((const uint8_t *)p)[6] == 1);
+    assert(h == 1 && !strcmp(key, "a2_list_v1") && n == sizeof(staged));
+    assert(!memcmp((const uint8_t *)p + 1, s_ble_profile.remote_bda, 6) && ((const uint8_t *)p)[7] == 1);
     ++profile_writes;
-    memcpy(staged, p, 7);
+    memcpy(staged, p, n);
     return ESP_OK;
 }
 int nvs_get_blob(nvs_handle_t h, const char *key, void *p, size_t *n) {
     assert(h == 1);
-    if (!strcmp(key, "a2_target") && persisted[0] && *n == 7) {
-        memcpy(p, persisted, 7);
+    if (!strcmp(key, "a2_list_v1") && persisted[0] && *n == sizeof(persisted)) {
+        memcpy(p, persisted, *n);
         return ESP_OK;
     }
     if (!strcmp(key, "a2_mac") && *n == 6) {
         memset(p, 99, 6);
         return ESP_OK;
     }
-    return ESP_FAIL;
+    return ESP_ERR_NVS_NOT_FOUND;
 }
 static int nvs_get_u8(nvs_handle_t h, const char *key, uint8_t *p) {
     assert(h == 1 && !strcmp(key, "a2_type"));
@@ -102,8 +113,10 @@ static void reply(uint8_t src, uint8_t dest, uint16_t seq, uint16_t cmd, const u
 static void push_status(uint8_t raw);
 static uint16_t query_seq;
 static bool delay_identity, identity_pending;
+static unsigned skip_identity;
+static uint8_t expected_sender = 0x53;
 static uint16_t identity_seq;
-static const uint8_t identity[] = {0, 0xff, 0x55, 0x53, 0};
+static const uint8_t identity[] = {0, 0xff, 'T', 'W', 0};
 void vTaskDelay(TickType_t ms)
 {
     tick += ms;
@@ -119,18 +132,33 @@ static int ble_write_without_response(uint16_t conn, uint16_t h, const uint8_t *
     duml_frame_t f = {0};
     assert(conn == 4 && h == 20 && duml_parse(p, n, &f));
     unsigned cmd = ((unsigned)f.command_set << 8) | f.command_id;
+    if (silent_link) {
+        assert(cmd != 0x0202 && cmd != 0x0745);
+        if (heartbeat_only && cmd == 0) {
+            const uint8_t ok = 0;
+            reply(0x28, 0x53, f.sequence, 0, &ok, 1);
+        }
+        return ESP_OK; /* No-response writes can queue even after power loss. */
+    }
     if (cmd == 0x0719) {
         assert(p[4] == 2 && p[5] == 7);
+        if (skip_identity) { --skip_identity; return ESP_OK; }
         if (delay_identity) {
             identity_pending = true;
             identity_seq = f.sequence;
         } else reply(7, 2, f.sequence, 0x0719, identity, sizeof(identity));
         return ESP_OK;
     }
-    assert(p[4] == 0x53);
+    assert(p[4] == expected_sender);
     if (f.command_set == 2) assert(p[5] == 1);
     switch (cmd) {
-    case 0x0745: ++sessions; pair_seq = f.sequence; break;
+    case 0x0745: {
+        uint8_t expected[15];
+        assert(action2_device_id(factory, expected));
+        assert(f.payload_length == 21 && f.payload[0] == 15 && !memcmp(f.payload + 1, expected, 15));
+        assert(f.payload[16] == 4 && !memcmp(f.payload + 17, "5160", 4));
+        ++sessions; pair_seq = f.sequence; break;
+    }
 #ifdef QUADREC_SELECTED_LINK
     case 0x0746:
         assert(f.flags == 0xc0 && f.payload_length == 1 && f.payload[0] == 1 && f.receiver == 7);
@@ -235,6 +263,56 @@ static void run_worker(unsigned count)
     assert(cycles == 0);
 }
 
+#ifndef QUADREC_SELECTED_LINK
+static bool allow_ground, veto_final, late_reply;
+static bool idle_policy(bool confirm)
+{
+    if (confirm && late_reply) push_status(1);
+    return allow_ground && !(confirm && veto_final);
+}
+
+static void test_idle_recovery(void)
+{
+    const uint8_t paired[] = {0,1};
+    dji_action2_reset();
+    expected_sender = 0x53;
+    skip_identity = 0;
+    assert(dji_action2_begin_selected() == ESP_OK);
+    reply(7, 0x53, pair_seq, 0x0745, paired, sizeof(paired));
+    dji_action2_set_idle_policy(idle_policy);
+    unsigned before = close_count;
+    silent_link = allow_ground = true;
+    run_worker(9); /* No confirmed initial standby yet. */
+    const uint8_t protected_states[] = {0x41,0x81,0xc1,0xff};
+    for (size_t i = 0; i < sizeof(protected_states); ++i) {
+        push_status(protected_states[i]);
+        run_worker(10);
+    }
+    push_status(1);
+    allow_ground = false; run_worker(10); allow_ground = true;
+    heartbeat_only = true; run_worker(12); heartbeat_only = false;
+    veto_final = true; run_worker(8); veto_final = false;
+    late_reply = true; run_worker(8); late_reply = false;
+    assert(close_count == before && dji_action2_is_ready());
+    fail_close = true; run_worker(8); fail_close = false;
+    assert(close_count == before + 1 && !s_idle_closing && dji_action2_is_ready());
+    tick = UINT32_MAX - 1400;
+    push_status(1);
+    uint32_t start = tick;
+    cycles = 9;
+    if (!setjmp(pause_worker)) worker(NULL);
+    assert(tick - start == 3000 && close_count == before + 2 && !dji_action2_is_ready());
+    silent_link = false;
+    assert(dji_action2_begin_selected() == ESP_OK);
+    reply(7, 0x53, pair_seq, 0x0745, paired, sizeof(paired));
+    push_status(1);
+    assert(state().recording_valid);
+    disconnect_cb();
+    worker(NULL);
+    puts("Action 2 idle recovery: 3 s silence, live heartbeat, busy states, close failure and wrap passed.");
+}
+#endif
+
 static void storage_limits(void)
 {
     action2_status_t info = {.has_mode = true, .mode = A2_VIDEO};
@@ -261,11 +339,35 @@ static void storage_limits(void)
 
 int main(void)
 {
+    uint8_t probe[] = {0, 0xff, 'U', 'S', 0};
+    for (uint8_t a = 'A'; a <= 'Z'; ++a) {
+        for (uint8_t b = 'A'; b <= 'Z'; ++b) {
+            probe[2] = a; probe[3] = b;
+            assert(action2_remote_reply(probe, sizeof(probe)));
+        }
+    }
+    assert(!action2_remote_reply(probe, 4));
+    probe[2] = 0;
+    assert(!action2_remote_reply(probe, 5));
+    probe[2] = 'j'; probe[3] = 'p';
+    assert(action2_remote_reply(probe, 5));
+    probe[0] = 1;
+    assert(!action2_remote_reply(probe, 5));
+    probe[0] = 0; probe[4] = 1;
+    assert(!action2_remote_reply(probe, 5));
     storage_limits();
+    uint8_t id[15], other[15];
+    assert(action2_device_id(factory, id));
+    factory[0]++;
+    assert(action2_device_id(factory, other) && memcmp(id, other, 15));
+    factory[0]--;
+    assert(action2_device_id(factory, other) && !memcmp(id, other, 15));
+    assert(!action2_device_id((uint8_t[6]){0}, other));
     dji_action2_init(NULL);
     delay_identity = true;
     TickType_t before_probe = tick;
     assert(dji_action2_begin_session() == ESP_OK && state().stage == DJI_ACTION2_WAITING_APPROVAL);
+    assert(debug_read_count == 2);
     assert(tick - before_probe == 200 + 20 + 120 && !identity_pending);
     delay_identity = false;
     const uint8_t paired[] = {0,1}, ok = 0;
@@ -384,7 +486,13 @@ int main(void)
     /* Only silence after a successfully submitted query permits the legacy
      * 02/70 fallback, and only with automatic mode switching disabled. */
     dji_action2_reset();
+    debug_read_count = 0;
     assert(dji_action2_begin_session() == ESP_OK);
+#ifdef QUADREC_SELECTED_LINK
+    assert(debug_read_count == 2);
+#else
+    assert(debug_read_count == 0);
+#endif
     reply(7, 0x53, pair_seq, 0x0745, paired, sizeof(paired));
     push_status(1);
     mode_error = MODE_WRITE_FAILED;
@@ -407,7 +515,7 @@ int main(void)
     assert(cycles == 2 && sessions == previous + 1 && !dji_action2_is_ready());
     assert(starts == 2 && stops == 1 && !state().command_pending);
     simulate_boot = true;
-    memset(persisted, 0, 7);
+    memset(persisted, 0, sizeof(persisted));
     dji_action2_load_profile();
     assert(s_mac[0] == 99 && !s_address_type);
     unsigned baseline = profile_writes;
@@ -473,6 +581,53 @@ int main(void)
         assert(s_mac[0] == (i == 2 ? 1 : 99) && s_address_type == (i == 2));
 #endif
     }
+    unsigned initial_starts = starts, initial_stops = stops;
+    for (unsigned round = 0; round < 1000; ++round) {
+        dji_action2_reset();
+        skip_identity = round % 3;
+        expected_sender = skip_identity == 2 ? 2 : 0x53;
+        unsigned prior_sessions = sessions;
+        assert(dji_action2_begin_selected() == ESP_OK && sessions == prior_sessions + 1);
+        assert(state().link.probes == (round % 3 ? 2U : 1U));
+        reply(7, 2, 0, 0x0719, identity, sizeof(identity)); /* too late to change sender */
+        reply(7, expected_sender, pair_seq, 0x0745, paired, sizeof(paired));
+        assert(dji_action2_is_ready() && state().link.sender == expected_sender);
+        disconnect_cb();
+        worker(NULL);
+        assert(!dji_action2_is_ready() && !state().link.sender);
+    }
+#ifndef QUADREC_SELECTED_LINK
+    test_idle_recovery();
+#endif
+    assert(starts == initial_starts && stops == initial_stops);
+    /* Persist, reorder, power cycle, and only then evict the least recent. */
+    for (unsigned i = 1; i <= 5; ++i) {
+        s_ble_profile.remote_bda[0] = (uint8_t)i;
+        remember_profile();
+    }
+    assert(state().link.saved_count == 5 && action2_profiles_valid(&s_profiles));
+    unsigned writes = profile_writes;
+    remember_profile();
+    assert(profile_writes == writes);
+    s_ble_profile.remote_bda[0] = 1;
+    remember_profile();
+    s_ble_profile.remote_bda[0] = 6;
+    fail_commit = true;
+    remember_profile();
+    assert(state().profile_save_error && s_profiles.peer[0][0] == 1 && s_profiles.peer[4][0] == 2);
+    fail_commit = false;
+    remember_profile();
+    dji_action2_load_profile();
+    uint8_t address[6], type;
+    assert(dji_action2_get_profile(address, &type) && address[0] == 6 && type == 1);
+    assert(dji_action2_alternate(1, address, &type) && address[0] == 1);
+    assert(dji_action2_alternate(4, address, &type) && address[0] == 3);
+    assert(!dji_action2_alternate(5, address, &type));
+    assert(s_profiles.count == 5 && action2_profiles_valid(&s_profiles));
+    persisted[0] = 6;
+    dji_action2_load_profile();
+    assert(!s_remembered && state().profile_save_error);
+    puts("1000 simulated Action 2 reconnects, identity retry and fallback passed.");
     puts("Action 2 session, DUML telemetry, expiry, mode readback, REC confirmation and STOP guards passed.");
     return 0;
 }

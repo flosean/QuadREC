@@ -1,6 +1,14 @@
-# QuadREC Flight 2.0.0 verification
+# QuadREC Flight 2.0.1 verification
 
-[Flight download checksums](https://github.com/flosean/QuadREC/releases/download/v2.0.0/SHA256SUMS.txt) · [Bench checklist](user-journey.md#7-hardware-acceptance-checklist) · [Remote verification](remote.md#software-verification)
+[Flight download checksums](https://github.com/flosean/QuadREC/releases/download/v2.0.1/SHA256SUMS.txt) · [Bench checklist](user-journey.md#7-hardware-acceptance-checklist) · [Remote verification](remote.md#software-verification)
+
+## Flight 2.0.1
+
+Flight builds cover the Mini R5 (R4 ID), C3-Zero and C6-LCD. Host tests cover profile migration and eviction, identity approval, reconnection, recording guards and switching between cameras. A simulated connection does not verify radio performance.
+
+All seven archives passed checksum and packaging checks. The staged site passed 93 web tests. A Mini R5 updated over USB–TTL from the diagnostic build to 2.0.1 and restarted into the other OTA slot. The running firmware fingerprint, settings, module identity and both saved Action 2 entries matched. This check did not exercise camera control.
+
+Action 2 bench testing during development showed that the first service request can time out even when the camera is already on. The module retries. Check standby on the ground and confirm recording on the camera before takeoff. This release does not include the diagnostic ATT recorder or the experimental fixed connection delay. The full [hardware checklist](user-journey.md#7-hardware-acceptance-checklist), including actual recording, saved clips, flight controller and OSD operation, remains open.
 
 ## Flight 2.0.0
 

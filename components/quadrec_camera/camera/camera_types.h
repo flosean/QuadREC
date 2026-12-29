@@ -159,8 +159,16 @@ static inline const char *camera_record_message(camera_record_result_t result)
 }
 
 typedef struct {
+    unsigned sender, probes, ready_ms, status_count;
+    uint8_t saved_count;
+    uint32_t saved_suffix[5];
+    uint16_t board_suffix;
+} action2_link_t;
+
+typedef struct {
     camera_protocol_t protocol;
     camera_phase_t phase;
+    action2_link_t action2;
     uint16_t pairing_code;
     int last_command_result;
     camera_record_result_t record_result;

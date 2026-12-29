@@ -11,7 +11,9 @@ typedef int esp_err_t;
 #define ESP_BD_ADDR_LEN 6
 #define BLE_ADDR_TYPE_RANDOM 1
 bool ble_reconnect_target_absent(void);
+bool management_ground_allowed(void);
 bool ble_client_registered(void);
+bool ble_connect_attempt_finished(void);
 #include "camera/camera_controller.h"
 #include "camera/dji/dji_action2.h"
 #include "camera/dji/dji_rs_sdk.h"

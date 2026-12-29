@@ -259,9 +259,10 @@ pre { font: 14px/1.65 Consolas, monospace; color: var(--ink); white-space: pre-w
 .tool-link { display: flex; align-items: center; gap: 14px; border-top: 1px solid var(--line); min-height: 70px;
   text-decoration: none; font-weight: 580; font-size: 15px; color: var(--ink) }
 .tool-link:after { content: "›"; font-size: 20px; margin-left: auto; color: var(--muted) }
-#control-snapshot { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 10px 20px; font-size: 14px }
-#gate a, #control-snapshot dt { font-weight: 600 }
-#control-snapshot dd { margin: 0; overflow-wrap: anywhere }
+#control-snapshot, #link-snapshot { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 10px 20px; font-size: 14px }
+#gate a, #control-snapshot dt, #link-snapshot dt { font-weight: 600 }
+#control-snapshot dd, #link-snapshot dd { margin: 0; overflow-wrap: anywhere }
+#link-snapshot dd { font-variant-numeric: tabular-nums }
 .betaflight .settings-grid { grid-template-columns: 2fr 1fr 1fr 2fr; align-items: center; padding: 12px 0; border-top: 1px solid var(--line) }
 #apply { margin-top: 12px }
 .betaflight .notice { margin-block: 20px }
@@ -363,8 +364,8 @@ pre { font: 14px/1.65 Consolas, monospace; color: var(--ink); white-space: pre-w
   .row-value { grid-column: 2; color: var(--muted); font-size: 13px; gap: 2px 7px }
   .row-value small::before { margin-right: 6px }
   .overview strong { font-size: 14px }
-  #control-snapshot { grid-template-columns: minmax(0,1fr); gap: 2px }
-  #control-snapshot dd { margin-bottom: 10px }
+  #control-snapshot, #link-snapshot { grid-template-columns: minmax(0,1fr); gap: 2px }
+  #control-snapshot dd, #link-snapshot dd { margin-bottom: 10px }
 }
 @media (max-width: 520px) {
   main, .bar { width: 90% }

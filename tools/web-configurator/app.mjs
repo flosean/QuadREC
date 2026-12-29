@@ -1,6 +1,6 @@
 import { Client, CMD, DeviceError, TimeoutError, decodeSettings, decodeControl, savedSettings, savedControl, hasWakePeer, supportsDirection,
   enterPassthrough, loadPackage, sleep, updateProblem } from './protocol.mjs';
-import { modes, pairingBlock, sampleLayout, settingsPolicy, osdFields, supportsField, controlHistory } from './setup.mjs';
+import { modes, pairingBlock, sampleLayout, settingsPolicy, osdFields, supportsField, controlHistory, action2Link, pairingFailure } from './setup.mjs';
 import { SerialTransport } from './serial.mjs';
 import { HttpTransport } from './http.mjs';
 
@@ -179,6 +179,15 @@ function overview(value) {
     ($('direct').checked || !$('uart').value ? 'Passthrough' : 'UART ' + $('uart').value) + ' · 115200 baud';
   $('camera-name').textContent = wifi ? 'Wi-Fi setup' : cameraNames[value.camera] || 'Camera';
   $('camera-protocol').textContent = wifi ? 'Camera and FC paused' : value.camera === 3 ? 'Open GoPro · Bluetooth LE' : 'Bluetooth LE';
+  const link = action2Link(value);
+  if (link?.role) $('camera-protocol').textContent = ['Bluetooth LE', link.role, link.signal].filter(Boolean).join(' · ');
+  $('link-details').hidden = !link;
+  $('link-snapshot').replaceChildren();
+  for (const [name, text] of link?.rows ?? []) {
+    const dt = document.createElement('dt'), dd = document.createElement('dd');
+    dt.textContent = name; dd.textContent = text;
+    $('link-snapshot').append(dt, dd);
+  }
   $('live').classList.toggle('maintenance', wifi);
   $('telemetry').hidden = $('readings').hidden = $('pair').hidden = wifi;
   const normal = value.phase === 7 && value.recording_valid && !value.command_pending && !value.saving &&
@@ -346,6 +355,11 @@ function renderControls() {
     'Let a saved camera reconnect. For a new pairing, put only the intended camera in pairing mode and watch its screen.') +
     (selected === 3 ? ' A new search clears the saved GoPro pairing.' : ''));
   $('pair-hint').hidden = !block && $('camera-panel').hidden && !current?.profile_save_error && (picker || selected !== 3);
+  if (!block && picker && selected === 2 && Number.isInteger(current.diagnostics?.a2?.saved)) {
+    const count = current.diagnostics.a2.saved;
+    $('pair-hint').textContent = count + ' / 5 cameras saved. Choose the camera and confirm on its screen if prompted. ' +
+      (count === 5 ? 'Adding a new camera replaces the least recently used one.' : 'The last camera is tried first.');
+  }
   $('package').disabled = busy;
   const problem = current && pkg ? updateProblem(pkg, current) : '';
   $('package-error').textContent = problem;
@@ -491,7 +505,8 @@ async function run(action, disconnectOnError = true, background = false) {
   } finally {
     busy = false; flashing = updating = false; renderControls();
     const confirming = current && ([1, 2].includes(current.record_result) || current.saving || current.telemetry?.starting);
-    if (client) poll = setTimeout(pollStatus, current?.rec_test !== undefined && confirming ? 750 : 8000);
+    const interval = current?.diagnostics?.a2?.v === 1 ? 2000 : 8000;
+    if (client) poll = setTimeout(pollStatus, current?.rec_test !== undefined && confirming ? 750 : interval);
   }
 }
 function pollStatus() {
@@ -712,7 +727,7 @@ async function pickCamera() {
     const value = await client.info(); showInfo(value);
     if (status.id !== list.id) break;
     if (status.state === 'save_error') return result(profileWarning, 'error');
-    if (status.state === 'failed') return result('Selected camera not verified. The previous pairing was kept. Check the camera and try again.', 'error');
+    if (status.state === 'failed') return result(pairingFailure(value), 'error');
     if (status.state === 'saved') return result('Verified and saved ' + list.cameras[index].address + '. Check reconnection after restart.', 'success');
     if (!['queued', 'pairing'].includes(status.state)) break;
   }

@@ -66,8 +66,12 @@ int64_t esp_timer_get_time(void);
 int uart_write_bytes(int uart, const void *data, size_t size);
 int uart_wait_tx_done(int uart, int ticks);
 void esp_restart(void);
+static inline uint32_t esp_get_free_heap_size(void) { return 45000; }
+static inline uint32_t esp_get_minimum_free_heap_size(void) { return 30000; }
 void camera_controller_get_state(camera_controller_state_t *state);
 void camera_controller_cancel_wake(void);
+void camera_controller_prepare_restart(void);
+const char *camera_controller_pair_issue(void);
 const char *camera_controller_wake_status(void);
 const char *camera_controller_recovery_status(void);
 esp_err_t camera_controller_request_pairing(void);

@@ -21,6 +21,12 @@ static bool wifi_active, wifi_requested;
 static uint32_t reset_pending;
 static unsigned wake_cancels;
 void camera_controller_cancel_wake(void) { ++wake_cancels; }
+const char *camera_controller_pair_issue(void) { return "approval"; }
+ble_link_stats_t ble_link_stats(void) {
+    return (ble_link_stats_t){.step="services", .signal_dbm=-63, .drops=1, .last_loss_ms=1100};
+}
+static unsigned restart_preparations;
+void camera_controller_prepare_restart(void) { ++restart_preparations; }
 unsigned dji_wake_broadcast_count(void) { return 2; }
 const char *camera_controller_wake_status(void) { return "Timed out without fresh camera status"; }
 const char *camera_controller_recovery_status(void) { return "Fresh status after subscription retry"; }
@@ -710,6 +716,19 @@ static void pilot_diagnostic_tests(void)
     command(RR_DIAGNOSTICS); request.length = 1; assert(transact() == ESP_ERR_INVALID_SIZE);
     command(RR_DIAGNOSTICS); assert(transact() == ESP_OK);
     assert(strstr(json, "No flight controller") && strstr(json, "\"rec_age_s\":null"));
+    s_camera = CAMERA_PROTOCOL_DJI_ACTION2;
+    s_settings.link_paused = false;
+    camera.protocol = CAMERA_PROTOCOL_DJI_ACTION2;
+    camera.link_connected = true;
+    camera.phase = CAMERA_PHASE_READY;
+    camera.action2 = (action2_link_t){.sender=83, .ready_ms=2400, .saved_count=5,
+        .saved_suffix={0x1234,0xffffff,0x01,0x02,0xabcdef}, .board_suffix=42};
+    command(RR_DIAGNOSTICS); assert(transact() == ESP_OK);
+    assert(strstr(json, "\"saved\":5,\"recent\":\"001234,FFFFFF,000001,000002,ABCDEF\",\"board_id\":\"0042\""));
+    assert(strstr(json, "\"sender\":83") && strstr(json, "\"rssi\":-63") &&
+           strstr(json, "\"reconnect_ms\":1300"));
+    assert(!strstr(json, "\"a2_boot\""));
+    camera = (camera_controller_state_t){0};
     unsigned previous = commits;
     atomic_store(&s_active, false);
     s_settings = rr_settings_defaults(40);
@@ -968,7 +987,8 @@ int main(void)
     reset(); transfer(); command(RR_END); assert(transact() == ESP_OK && switches == 1);
     assert(transact() == ESP_OK && switches == 1); // END replay.
     command(RR_ABORT); assert(transact() != ESP_OK && switches == 1);
-    command(RR_REBOOT); assert(transact() == ESP_OK && restarts == 1);
+    restart_preparations = 0;
+    command(RR_REBOOT); assert(transact() == ESP_OK && restarts == 1 && restart_preparations == 1);
     reset(); begin(); request.payload[72] ^= 1; assert(transact() == ESP_OK);
     chunk(0, 1024); assert(transact() == ESP_OK); chunk(1024, 512); assert(transact() == ESP_OK);
     command(RR_END); assert(transact() == ESP_ERR_INVALID_CRC && switches == 0 && aborts == 1);

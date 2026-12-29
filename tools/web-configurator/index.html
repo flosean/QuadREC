@@ -165,7 +165,13 @@
             <span class="row-value"><span id="line-count">—</span><small>16 characters per line</small></span>
             <span class="row-action">Edit layout</span><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5l7 7-7 7"/></svg></a>
         </div>
-        <details id="telemetry"><summary>Camera telemetry</summary><p id="camera-telemetry" class="hint"></p></details>
+        <details id="telemetry"><summary>Camera telemetry</summary><p id="camera-telemetry" class="hint"></p>
+          <div id="link-details" hidden>
+            <h3>Bluetooth since power on</h3>
+            <dl id="link-snapshot"></dl>
+            <p class="hint">Remote and App identify the control mode. A disconnect can occur before the camera accepts a connection. Timing includes any wait for the camera to wake.</p>
+          </div>
+        </details>
         <p id="flight-observation" class="hint" hidden></p>
         <div class="status-row">
           <p id="preflight-status" class="hint"></p>

@@ -56,7 +56,15 @@ C3 builds exclude display dependencies. The C3-Zero wrapper delegates to the `c3
 
 - Provides pairing, recording-button, explicit recording-request, and state-query interfaces.
 - Uses the explicitly selected DJI protocol without probing the other handshake.
-- Reconnects directly when an Action 2 profile is already saved.
+- Action 2 uses all 48 factory MAC bits plus a fixed decimal offset for the 15-digit remote identity. The codec fixture is unchanged. The four-digit approval code is separate.
+- Flight stores up to five Action 2 address/type pairs in one versioned NVS blob (`camlink/a2_list_v1`). A legacy single profile migrates when the camera accepts the session. BOOT, picker and alternate selections require a fresh camera report. Reconnecting to the current profile does not rewrite storage.
+- The ground reconnect worker observes all eligible saved peers in the same one-second scan. A primary match ends the scan immediately, even after empty scans during camera startup. Only a completed scan with no primary or address type conflict can select the most recent saved alternate. An unverified alternate yields to others on the next scan. The worker checks ground and stop state before switching, then invalidates the old command sequence on a verified switch.
+- Before a serial restart, an active Action 2 session closes its BLE link so the camera can advertise again. A failed picker connection gets one retry with the same address and address type after the BLE attempt ends. The retry precedes protocol approval.
+- A pinned Action 2 scan uses the full scan window during the first minute after power-up until the first BLE connection. After that the window narrows after repeated misses. Cancel an unanswered connection request after 3.5 seconds including scanning.
+- A saved primary requests a 12.5–25 ms initial interval. Flight leaves subsequent interval changes to the Bluetooth stack and camera. Picker and alternate first attempts retain their 10–15 ms preference.
+- On the first link, allow 3.2 seconds for discovery. If discovery or MTU negotiation has completed, allow up to 4.5 seconds total for both required characteristic handles. Empty scans do not consume the first attempt. Retries allow 12.5–25 ms and 30 seconds for discovery. Approval has a separate deadline.
+- Flight omits diagnostic characteristic reads on automatic reconnection to the saved primary Action 2. It still discovers the handles, subscribes to notifications, performs the identity exchange and waits for fresh camera status before reporting standby.
+- Flight can request an early close from the Action 2 keepalive task after six unanswered status polls and three heartbeat probes in confirmed ground standby. All incoming notifications reset the silence window. The worker checks flight and command state throughout, then checks the durable STOP intent and rechecks incoming activity before closing. The disconnect callback still owns reconnection. Remote and the other camera adapters retain their existing logic.
 - Keeps DJI SDK calls and BLE globals out of UI code.
 - GoPro and Nano each have a dedicated worker. Action 2 and R SDK initialize only their own selected session and callbacks.
 - The controller, BOOT, Betaflight and dashboard use `camera_can_request_recording` for basic readiness. Each adapter still enforces its own mode and command guards. The dashboard and OSD share the same alert priority.
@@ -83,6 +91,7 @@ C3 builds exclude display dependencies. The C3-Zero wrapper delegates to the `c3
 ### `components/quadrec_camera/camera/dji/dji_action2.*`
 
 - Owns legacy pairing, session wake, keepalive, recording control, and acknowledgement frames.
+- Action 2 selects remote sender `53` for a matching `07/19` response with the five bytes `00 FF xx yy 00`, where `xx yy` are two ASCII letters. Both `US` and `TW` have been observed. There is no country list. Missing or malformed replies retain sender `02`.
 - Saves and restores the NVS profile.
 - Handles notifications and recording command confirmation.
 - Uses `02/70` to confirm recording. The [Action 2 status decoder](../components/quadrec_camera/camera/dji/dji_action2_status.c) checks reply sequence and freshness for mode, video format and storage. Battery readings come from `0D/02`.

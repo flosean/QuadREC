@@ -19,6 +19,7 @@
 
 #include <string.h>
 #include <stdatomic.h>
+#include "../ble/ble_link_stats.h"
 #ifdef RR_CONNECT_HOST_TEST
 #include "dji_connect_test_platform.h"
 #else
@@ -62,11 +63,12 @@ int connect_logic_ble_init(void) {
 }
 
 /* Poll promptly during a normal handshake, then back off for slow peers. */
-static unsigned poll_interval_ms(unsigned elapsed_ms) {
-    return elapsed_ms < 500 ? 20 : 100;
+static unsigned poll_interval_ms(unsigned elapsed_ms, bool fast) {
+    return fast || elapsed_ms < 500 ? 20 : 100;
 }
 
-int connect_logic_ble_connect(bool is_reconnecting) {
+static int connect_ble(bool is_reconnecting, bool *first_link) {
+    if (first_link && s_ble_profile.connection_status.is_connected) return -1;
     connect_state = BLE_SEARCHING;
 
 #ifdef QUADREC_SELECTED_LINK
@@ -77,6 +79,7 @@ int connect_logic_ble_connect(bool is_reconnecting) {
 #endif
     ble_set_state_callback(receive_camera_disconnect_handler);
 
+    if (first_link) ble_target_scan(*first_link);
     esp_err_t ret = ble_start_scanning_and_connect(is_reconnecting);
     if (ret != ESP_OK) {
         ESP_LOGE(TAG, "Failed to start scanning and connect, error: 0x%x", ret);
@@ -84,8 +87,13 @@ int connect_logic_ble_connect(bool is_reconnecting) {
         return -1;
     }
 
-    ESP_LOGI(TAG, "Waiting up to 30s for BLE to connect...");
-    for (unsigned ms = 0; ms < 30000 && !s_ble_profile.connection_status.is_connected; ms += poll_interval_ms(ms)) {
+    /* A final advertisement during power-off can leave OPEN pending long
+     * after the camera is gone. Bound scan + OPEN for pinned Action 2 only.
+     * Neither discovery nor the user's approval is part of this deadline. */
+    const unsigned open_ms = first_link ? 3500 : 30000;
+    ESP_LOGI(TAG, "Waiting up to %u ms for BLE to connect...", open_ms);
+    for (unsigned ms = 0; ms < open_ms && !s_ble_profile.connection_status.is_connected;
+         ms += poll_interval_ms(ms, first_link != NULL)) {
 #ifdef QUADREC_SELECTED_LINK
         if (ble_selected_cancelled()) break;
 #endif
@@ -94,7 +102,7 @@ int connect_logic_ble_connect(bool is_reconnecting) {
             connect_state = BLE_INIT_COMPLETE;
             return -1;
         }
-        vTaskDelay(pdMS_TO_TICKS(poll_interval_ms(ms)));
+        vTaskDelay(pdMS_TO_TICKS(poll_interval_ms(ms, first_link != NULL)));
     }
     if (!s_ble_profile.connection_status.is_connected) {
         ESP_LOGW(TAG, "BLE connection timed out");
@@ -103,13 +111,21 @@ int connect_logic_ble_connect(bool is_reconnecting) {
             ESP_LOGE(TAG, "Could not cancel timed-out BLE connection: %s",
                      esp_err_to_name(cancel_result));
         }
-        connect_state = BLE_INIT_COMPLETE;
-        return -1;
+        /* A link may have completed while cancellation was being queued.
+         * Never strand a connected peer outside the discovery worker. */
+        if (!first_link || !s_ble_profile.connection_status.is_connected || connect_state != BLE_SEARCHING) {
+            connect_state = BLE_INIT_COMPLETE;
+            return -1;
+        }
     }
 
-    ESP_LOGI(TAG, "Waiting up to 30s for characteristic handles discovery...");
+    /* Bound only the first linked GATT discovery. A slow camera still gets
+     * the full window on retry, and the approval timeout is independent. */
+    const bool quick = first_link && *first_link;
+    if (first_link) *first_link = false;
+    unsigned discovery_ms = quick ? 3200 : 30000;
     bool handles_found = false;
-    for (unsigned ms = 0; ms < 30000; ms += poll_interval_ms(ms)) {
+    for (unsigned ms = 0; ; ms += poll_interval_ms(ms, quick)) {
 #ifdef QUADREC_SELECTED_LINK
         if (ble_selected_cancelled()) break;
 #endif
@@ -124,12 +140,22 @@ int connect_logic_ble_connect(bool is_reconnecting) {
             handles_found = true;
             break;
         }
-        vTaskDelay(pdMS_TO_TICKS(poll_interval_ms(ms)));
+        /* Allow a short grace period only after a public service or MTU
+         * completion. A second attempt always gets the full deadline. */
+        if (ms >= discovery_ms) {
+            if (!quick || discovery_ms == 4500 || !ble_services_discovered()) break;
+            discovery_ms = 4500;
+        }
+        vTaskDelay(pdMS_TO_TICKS(poll_interval_ms(ms, quick)));
     }
     if (!handles_found) {
-        ESP_LOGW(TAG, "Characteristic handles not found within timeout");
+        if (first_link) ble_discovery_timeout();
+        ESP_LOGW(TAG, "Characteristic discovery timed out after %u ms", discovery_ms);
         connect_state = BLE_INIT_COMPLETE;
-        ble_disconnect();
+        if (ble_disconnect() == ESP_OK && quick) {
+            for (unsigned i = 0; i < 25 && s_ble_profile.connection_status.is_connected; ++i)
+                vTaskDelay(pdMS_TO_TICKS(20));
+        }
         return -1;
     }
 
@@ -144,6 +170,14 @@ int connect_logic_ble_connect(bool is_reconnecting) {
     /* A disconnect callback can run between the descriptor ACK and this task. */
     connect_state_t expected = BLE_SEARCHING;
     return atomic_compare_exchange_strong(&connect_state, &expected, BLE_CONNECTED) ? 0 : -1;
+}
+
+int connect_logic_ble_connect(bool is_reconnecting) {
+    return connect_ble(is_reconnecting, NULL);
+}
+
+int connect_logic_ble_connect_target(bool *first_link) {
+    return connect_ble(true, first_link);
 }
 
 int connect_logic_ble_disconnect(void) {

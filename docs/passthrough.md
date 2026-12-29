@@ -62,7 +62,7 @@ python tools/rotorrec_manager.py --port COM7 --direct pair --address AA:BB:CC:DD
 
 ## Update packages
 
-Download the [v2.0.0 update ZIP for your board](build-and-flash.md#release-packages). Keep the ZIP intact and select it in the manager. The full USB installation package cannot be used for this step.
+Download the [v2.0.1 update ZIP for your board](build-and-flash.md#release-packages). Keep the ZIP intact and select it in the manager. The full USB installation package cannot be used for this step.
 
 If you built the firmware locally, use `pack` to create an update ZIP. The second command sends it through the FC on COM7, UART2. Substitute your port and UART or use `--direct` if the FC is already in passthrough.
 

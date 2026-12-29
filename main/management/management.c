@@ -1,5 +1,6 @@
 #include "management.h"
 #include "camera_picker.h"
+#include "ble_link_stats.h"
 #include "dji_wake.h"
 #include "reset.h"
 #include <stdatomic.h>
@@ -669,11 +670,32 @@ static esp_err_t diagnostics(void)
     camera_controller_get_state(&c);
     int64_t now = esp_timer_get_time() + 1;
     observe_camera(&c, now);
-    char age[5][21], nano[160] = {0};
+    char age[5][21], extra[512] = {0};
+    if (s_camera == CAMERA_PROTOCOL_DJI_ACTION2 && !s_settings.link_paused && !ground_wifi_active()) {
+        ble_link_stats_t b = ble_link_stats();
+        unsigned ready = c.phase == CAMERA_PHASE_READY && c.link_connected ? c.action2.ready_ms : 0;
+        unsigned recovery = ready && b.drops ? ready - b.last_loss_ms : 0;
+        char recent[35] = {0};
+        for (unsigned i = 0; i < c.action2.saved_count && i < 5; ++i) {
+            if (i) recent[7*i-1] = ',';
+            snprintf(recent + 7*i, 7, "%06lX", (unsigned long)(c.action2.saved_suffix[i] & 0xffffff));
+        }
+        int used = snprintf(extra, sizeof(extra),
+            ",\"a2\":{\"v\":1,\"step\":\"%s\",\"issue\":\"%s\",\"sender\":%u,\"probes\":%u,"
+            "\"status\":%u,\"scans\":%u,\"links\":%u,\"drops\":%u,\"reason\":%u,\"timeouts\":%u,"
+            "\"rssi\":%d,\"ready_ms\":%u,\"reconnect_ms\":%u,\"uptime_ms\":%u,"
+            "\"heap_free\":%u,\"heap_min\":%u,\"saved\":%u,\"recent\":\"%s\",\"board_id\":\"%04u\"}",
+            b.step, camera_controller_pair_issue(), ready ? c.action2.sender : 0, c.action2.probes,
+            c.action2.status_count, b.scans, b.links, b.drops, b.reason, b.gatt_timeouts,
+            b.signal_dbm, ready, recovery, (unsigned)(now / 1000),
+            (unsigned)esp_get_free_heap_size(), (unsigned)esp_get_minimum_free_heap_size(),
+            c.action2.saved_count, recent, c.action2.board_suffix);
+        if (used < 0 || (size_t)used >= sizeof(extra)) return ESP_ERR_INVALID_SIZE;
+    }
     if (c.protocol == CAMERA_PROTOCOL_DJI_NANO && c.phase == CAMERA_PHASE_READY && c.snapshot.valid) {
         const uint8_t *b = c.snapshot.nano_time_bytes;
         char remaining[21], elapsed[21];
-        snprintf(nano, sizeof(nano),
+        snprintf(extra, sizeof(extra),
             ",\"nano_0280\":{\"at_17\":\"%02X%02X%02X%02X\",\"at_29\":\"%02X%02X%02X%02X\","
             "\"remaining_s\":%s,\"elapsed_s\":%s,\"saving\":%u,\"recording\":%u}",
             b[0],b[1],b[2],b[3],b[4],b[5],b[6],b[7],
@@ -694,7 +716,7 @@ static esp_err_t diagnostics(void)
         json_age(age[3], now, history.confirmed),
         json_age(age[4], now, history.retry),
         (unsigned)s_uart_direction, (unsigned)s_saved_uart_direction,
-        dji_wake_broadcast_count(), camera_controller_wake_status(), camera_controller_recovery_status(), nano);
+        dji_wake_broadcast_count(), camera_controller_wake_status(), camera_controller_recovery_status(), extra);
     return json_reply(n);
 }
 
@@ -1002,7 +1024,11 @@ static void handle_packet(const rr_packet_t *p, int64_t now)
     if (err == ESP_OK && s_last.command == RR_OTA_BAUD) change_baud(rr_u32(s_last.payload));
     if (err == ESP_OK && (s_last.command == RR_REBOOT || s_last.command == RR_WIFI_ENTER || s_last.command == RR_RUN)) {
         if (s_reply_writer) management_schedule_restart();
-        else { uart_wait_tx_done(UART_NUM_1, pdMS_TO_TICKS(1000)); esp_restart(); }
+        else {
+            uart_wait_tx_done(UART_NUM_1, pdMS_TO_TICKS(1000));
+            camera_controller_prepare_restart();
+            esp_restart();
+        }
     }
     if (err == ESP_OK && s_last.command == RR_EXIT) {
         change_baud(NORMAL_BAUD);
@@ -1050,6 +1076,7 @@ void management_tick(void)
         // Once committed, reboot into the verified image even if the final ACK was lost.
         if (s_committed) {
             if (ground_wifi_active()) (void)ground_wifi_request(true);
+            camera_controller_prepare_restart();
             esp_restart();
         }
         atomic_store(&s_active, false);

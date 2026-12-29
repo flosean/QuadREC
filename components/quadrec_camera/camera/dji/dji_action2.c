@@ -1,5 +1,6 @@
 #include "dji_action2.h"
 #include "dji_action2_status.h"
+#include "action2_profiles.h"
 #include <stdatomic.h>
 
 #include <stdlib.h>
@@ -7,6 +8,7 @@
 
 #ifndef RR_ACTION2_HOST_TEST
 #include "esp_timer.h"
+#include "esp_mac.h"
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -21,10 +23,12 @@
 #define DUML_MAX_FRAME_LENGTH 64
 
 static const char *TAG = "DJI_ACTION2";
-static const uint8_t s_pair_request[] = {
+static const uint8_t pair_fixture[] = {
     0x0f, '0', '0', '1', '7', '4', '9', '3', '1', '9', '2', '8', '6', '1', '0', '2',
     0x04, '5', '1', '6', '0',
 };
+static uint8_t s_pair_request[sizeof(pair_fixture)];
+static bool s_identity_ready;
 
 static _Atomic(dji_action2_stage_t) s_stage;
 static atomic_bool s_recording, s_record_pending, s_record_target, s_preparing;
@@ -37,6 +41,11 @@ static atomic_bool s_selected_session;
 static atomic_uint s_sequence = 0x0100;
 static uint8_t s_mac[ESP_BD_ADDR_LEN];
 static uint8_t s_address_type;
+static action2_profiles_t s_profiles;
+static bool s_migrate;
+static atomic_bool s_approval_requested;
+static atomic_bool s_protect_peer;
+static portMUX_TYPE s_profiles_mux = portMUX_INITIALIZER_UNLOCKED;
 #ifdef QUADREC_SELECTED_LINK
 static atomic_bool s_keepalive_active;
 static atomic_uint s_expected_status;
@@ -46,6 +55,9 @@ void dji_action2_observe(void (*sample)(uint32_t)) { s_sample = sample; }
 bool dji_action2_idle(void) { return !s_keepalive_active; }
 #else
 static TaskHandle_t s_keepalive_task;
+static bool (*s_idle_policy)(bool confirm);
+static atomic_bool s_idle_closing;
+void dji_action2_set_idle_policy(bool (*allowed)(bool confirm)) { s_idle_policy = allowed; }
 #endif
 static uint32_t s_official_heartbeat_replies;
 static atomic_uint s_polled_status_replies;
@@ -53,6 +65,7 @@ static atomic_uchar s_polled_status_raw;
 static atomic_uchar s_sender = 0x02;
 static atomic_bool s_identity_probe_received;
 static atomic_bool s_identity_probe_waiting;
+static atomic_uint s_probe_count, s_ready_ms;
 static atomic_bool s_record_state_received, s_saving;
 static _Atomic(TickType_t) s_record_state_tick;
 static TickType_t s_record_command_tick;
@@ -65,13 +78,16 @@ static bool record_status_known(uint8_t raw)
 
 static bool recording_fresh(void)
 {
+#ifndef QUADREC_SELECTED_LINK
+    if (s_idle_closing) return false;
+#endif
     return s_stage == DJI_ACTION2_READY && s_record_state_received &&
         (TickType_t)(xTaskGetTickCount() - s_record_state_tick) < pdMS_TO_TICKS(5000);
 }
 static dji_action2_disconnect_callback_t s_disconnect_callback;
 
 static duml_rx_t s_rx;
-static TickType_t s_rx_tick;
+static _Atomic(TickType_t) s_rx_tick;
 static void handle_frame(duml_frame_t frame);
 static void notification_handler(const uint8_t *data, size_t length)
 {
@@ -112,7 +128,7 @@ static bool duml_self_test(void)
     uint8_t frame[sizeof(expected)];
     duml_frame_t parsed;
     bool pairing_ok = duml_build(frame, sizeof(frame), 0x02, 0x07, 0x8092,
-                      0x40, 0x07, 0x45, s_pair_request, sizeof(s_pair_request)) == sizeof(expected) &&
+                      0x40, 0x07, 0x45, pair_fixture, sizeof(pair_fixture)) == sizeof(expected) &&
            memcmp(frame, expected, sizeof(expected)) == 0 && duml_parse(frame, sizeof(frame), &parsed) &&
            parsed.sequence == 0x8092 && parsed.payload_length == sizeof(s_pair_request);
     // Independent on-air fixture: official remote 02/70 query, capture frame 5840.
@@ -145,22 +161,37 @@ static void remember_profile(void)
     nvs_handle_t handle;
     ble_get_diagnostics(&diagnostics);
 
-    if (s_remembered && !s_profile_save_error && memcmp(s_mac, s_ble_profile.remote_bda, sizeof(s_mac)) == 0 &&
-        s_address_type == diagnostics.address_type) {
-        return;
-    }
-
+    uint8_t key[7];
+    memcpy(key, s_ble_profile.remote_bda, 6);
+    key[6] = diagnostics.address_type;
+    if (!action2_peer_valid(key)) { s_profile_save_error = true; return; }
+    portENTER_CRITICAL(&s_profiles_mux);
+    action2_profiles_t next = s_profiles;
+    bool same = s_remembered && !s_migrate && !s_profile_save_error &&
+                !memcmp(s_mac, key, 6) && s_address_type == key[6];
     memcpy(s_mac, s_ble_profile.remote_bda, sizeof(s_mac));
     s_address_type = diagnostics.address_type;
     s_remembered = true;
-    ble_set_reconnect_target(s_mac, s_address_type);
+    portEXIT_CRITICAL(&s_profiles_mux);
+    if (same) return;
+    ble_set_reconnect_target(key, key[6]);
 
-    if (nvs_open(NVS_NAMESPACE, NVS_READWRITE, &handle) != ESP_OK) {
+    if (!action2_promote(&next, key) || nvs_open(NVS_NAMESPACE, NVS_READWRITE, &handle) != ESP_OK) {
         s_profile_save_error = true;
         ESP_LOGW(TAG, "Could not open Action 2 profile storage");
         return;
     }
-    esp_err_t result = camera_profile_save_and_close(handle, "a2_target", s_mac, s_address_type);
+    /* One NVS blob: an interrupted promotion must not truncate the old list. */
+    esp_err_t result = nvs_set_blob(handle, "a2_list_v1", &next, sizeof(next));
+    if (result == ESP_OK) result = nvs_commit(handle);
+    nvs_close(handle);
+    if (result == ESP_OK) {
+        portENTER_CRITICAL(&s_profiles_mux);
+        s_profiles = next;
+        s_migrate = false;
+        portEXIT_CRITICAL(&s_profiles_mux);
+        ESP_LOGI(TAG, "Action 2 saved (%u/5)", next.count);
+    }
     s_profile_save_error = result != ESP_OK;
     if (result != ESP_OK) {
         ESP_LOGW(TAG, "Could not save Action 2 profile: %s", esp_err_to_name(result));
@@ -281,6 +312,44 @@ static void log_status(unsigned cycle)
                       v.battery_mv, v.battery_temp_c10, (long)v.battery_ma);
 }
 
+#ifndef QUADREC_SELECTED_LINK
+static bool idle_peer(void)
+{
+    return s_stage == DJI_ACTION2_READY && s_record_state_received && s_polled_status_raw == 0x01 &&
+           !s_recording && !s_saving && !s_record_pending && !s_preparing && !s_profile_busy;
+}
+
+/* A queued NO_RSP write does not prove the peer heard it. Require silence
+ * through six 500 ms status polls and three heartbeat probes. Even a partial
+ * notification restarts the window. Never probe with a shutter command. */
+static bool recover_idle_link(unsigned *polls, TickType_t *observed)
+{
+    TickType_t received = s_rx_tick;
+    if (received != *observed) {
+        *observed = received;
+        *polls = 0;
+    }
+    if (!s_idle_policy || !idle_peer() || !s_idle_policy(false)) {
+        *polls = 0;
+        return false;
+    }
+    if (*polls < 6) { ++*polls; return false; }
+    TickType_t silent = xTaskGetTickCount() - received;
+    if (silent < pdMS_TO_TICKS(3000)) return false;
+    *polls = 0;
+    /* Block new recording requests before the final checks. A reply arriving
+     * during the durable STOP lookup must veto the close. */
+    s_idle_closing = true;
+    if (s_idle_policy(true) && idle_peer() && connect_logic_get_state() == BLE_CONNECTED &&
+        received == s_rx_tick && connect_logic_ble_disconnect() == 0) {
+        ESP_LOGW(TAG, "Idle link silent for %lu ticks, reconnecting", (unsigned long)silent);
+        return true;
+    }
+    s_idle_closing = false;
+    return false;
+}
+#endif
+
 static void keepalive_task(void *argument)
 {
     static const uint8_t keepalive[] = {1, 1};
@@ -288,6 +357,10 @@ static void keepalive_task(void *argument)
     unsigned cycle = 0;
     uint32_t last_status = now_ms(), replies = s_polled_status_replies;
     bool recovering = false;
+#ifndef QUADREC_SELECTED_LINK
+    unsigned idle_polls = 0;
+    TickType_t observed = s_rx_tick;
+#endif
     (void)argument;
 
     while (s_stage == DJI_ACTION2_READY && connect_logic_get_state() == BLE_CONNECTED) {
@@ -301,6 +374,9 @@ static void keepalive_task(void *argument)
             last_status = now_ms();
             recovering = false;
         }
+#ifndef QUADREC_SELECTED_LINK
+        if (recover_idle_link(&idle_polls, &observed)) break;
+#endif
         /* A live BLE connection can outlast the DUML session. Re-authenticate
          * once, then fall back to the existing saved-target reconnect worker. */
         if (!s_record_pending && !s_preparing && now_ms() - last_status >= 15000) {
@@ -341,6 +417,7 @@ static void keepalive_task(void *argument)
 static void pair_complete(void)
 {
     if (s_stage == DJI_ACTION2_READY) return;
+    s_ready_ms = now_ms();
     s_profile_busy = true;
     if (s_selected_session) s_record_state_received = false;
     s_stage = DJI_ACTION2_READY;
@@ -364,6 +441,9 @@ static void pair_complete(void)
 
 static void disconnect_handler(void)
 {
+    if (s_stage == DJI_ACTION2_READY)
+        s_protect_peer = s_recording || s_saving || s_record_pending || s_preparing ||
+                         s_polled_status_raw == 0x41 || (s_record_target && !s_record_state_received);
     s_rx.used = 0;
     ESP_LOGI(TAG, "Session ended: heartbeat replies=%lu status replies=%lu",
              (unsigned long)s_official_heartbeat_replies, (unsigned long)s_polled_status_replies);
@@ -372,6 +452,17 @@ static void disconnect_handler(void)
     if (s_disconnect_callback != NULL) {
         s_disconnect_callback();
     }
+}
+
+/* 07/19 includes a variable two-letter field (e.g. US or TW). It does
+ * not identify the sender. Keep the envelope and route checks intact. */
+static bool action2_remote_reply(const uint8_t *p, size_t n)
+{
+    if (n != 5 || p[0] != 0 || p[1] != 0xff || p[4] != 0) return false;
+    for (unsigned i = 2; i <= 3; ++i) {
+        if (!(p[i] >= 'A' && p[i] <= 'Z') && !(p[i] >= 'a' && p[i] <= 'z')) return false;
+    }
+    return true;
 }
 
 static void handle_frame(duml_frame_t frame)
@@ -384,13 +475,7 @@ static void handle_frame(duml_frame_t frame)
         ESP_LOGI(TAG, "07/19 identity probe reply len=%u",
                  (unsigned)frame.payload_length);
         ESP_LOG_BUFFER_HEX_LEVEL(TAG, frame.payload, frame.payload_length, ESP_LOG_INFO);
-        static const uint8_t observed_reply[] = {0x00, 0xff, 0x55, 0x53, 0x00};
-        if (frame.payload_length == sizeof(observed_reply) &&
-            memcmp(frame.payload, observed_reply, sizeof(observed_reply)) == 0) {
-            s_sender = 0x53;
-            ESP_LOGI(TAG, "Experimental remote sender selected: 0x53");
-        }
-        s_identity_probe_received = true;
+        if (action2_remote_reply(frame.payload, frame.payload_length)) s_identity_probe_received = true;
     } else if (reply && cmd == 0x0d02 &&
                frame.sender == 0x05 && frame.receiver == s_sender) {
         uint32_t now = now_ms();
@@ -433,6 +518,11 @@ static void handle_frame(duml_frame_t frame)
 #ifdef QUADREC_SELECTED_LINK
         if (s_stage == DJI_ACTION2_READY && s_sample) s_sample(now_ms());
 #endif
+    } else if (reply && cmd == 0x0745 && frame.sender == 7 && frame.receiver == s_sender &&
+               frame.payload_length >= 2 && frame.payload[0] == 0 && frame.payload[1] == 2 &&
+               s_stage == DJI_ACTION2_WAITING_APPROVAL) {
+        s_approval_requested = true;
+        ESP_LOGI(TAG, "Confirm the new board identity on Action 2");
     } else if (frame.flags == 0x40 && cmd == 0x0746 &&
                frame.payload_length >= 1 && frame.payload[0] == 0x01) {
 #ifdef QUADREC_SELECTED_LINK
@@ -473,15 +563,43 @@ void dji_action2_init(dji_action2_disconnect_callback_t disconnect_callback)
         abort();
     }
     ESP_LOGI(TAG, "DUML codec self-test passed");
+    uint8_t mac[6];
+    memcpy(s_pair_request, pair_fixture, sizeof(s_pair_request));
+    s_identity_ready = esp_efuse_mac_get_default(mac) == ESP_OK &&
+                       action2_device_id(mac, s_pair_request + 1);
+    if (!s_identity_ready) ESP_LOGE(TAG, "Factory identity unavailable; Action 2 pairing disabled");
     s_disconnect_callback = disconnect_callback;
     dji_action2_reset();
 }
 
 void dji_action2_load_profile(void)
 {
-    s_remembered = false;
-    if (camera_profile_load(NVS_NAMESPACE, "a2_target", "a2_mac", "a2_type", s_mac, &s_address_type)) {
-        s_remembered = true;
+    action2_profiles_t list = {0};
+    nvs_handle_t h;
+    size_t size = sizeof(list);
+    esp_err_t err = nvs_open(NVS_NAMESPACE, NVS_READONLY, &h);
+    if (err == ESP_OK) {
+        err = nvs_get_blob(h, "a2_list_v1", &list, &size);
+        nvs_close(h);
+    }
+    bool legacy = err == ESP_ERR_NVS_NOT_FOUND;
+    if (legacy) {
+        list = (action2_profiles_t){0};
+        if (camera_profile_load(NVS_NAMESPACE, "a2_target", "a2_mac", "a2_type",
+                                list.peer[0], &list.peer[0][6])) list.count = 1;
+    }
+    bool valid = (legacy || (err == ESP_OK && size == sizeof(list))) && action2_profiles_valid(&list);
+    portENTER_CRITICAL(&s_profiles_mux);
+    s_profiles = valid ? list : (action2_profiles_t){0};
+    s_migrate = valid && legacy;
+    s_profile_save_error = !valid && !legacy;
+    s_remembered = valid;
+    if (valid) {
+        memcpy(s_mac, list.peer[0], 6);
+        s_address_type = list.peer[0][6];
+    }
+    portEXIT_CRITICAL(&s_profiles_mux);
+    if (valid) {
         ble_set_reconnect_target(s_mac, s_address_type);
         ESP_LOGI(TAG, "Remembered %02X:%02X:%02X:%02X:%02X:%02X type=%u",
                  s_mac[0], s_mac[1], s_mac[2], s_mac[3], s_mac[4], s_mac[5], s_address_type);
@@ -490,11 +608,28 @@ void dji_action2_load_profile(void)
 
 bool dji_action2_get_profile(uint8_t address[ESP_BD_ADDR_LEN], uint8_t *address_type)
 {
-    if (!s_remembered) return false;
-    if (address) memcpy(address, s_mac, sizeof(s_mac));
-    if (address_type) *address_type = s_address_type;
-    return true;
+    portENTER_CRITICAL(&s_profiles_mux);
+    bool found = s_remembered;
+    if (found && address) memcpy(address, s_mac, sizeof(s_mac));
+    if (found && address_type) *address_type = s_address_type;
+    portEXIT_CRITICAL(&s_profiles_mux);
+    return found;
 }
+
+bool dji_action2_alternate(unsigned index, uint8_t address[6], uint8_t *address_type)
+{
+    portENTER_CRITICAL(&s_profiles_mux);
+    bool found = index && index < s_profiles.count && !s_profile_save_error;
+    if (found) {
+        memcpy(address, s_profiles.peer[index], 6);
+        *address_type = s_profiles.peer[index][6];
+    }
+    portEXIT_CRITICAL(&s_profiles_mux);
+    return found;
+}
+
+bool dji_action2_approval_requested(void) { return s_approval_requested && s_stage == DJI_ACTION2_WAITING_APPROVAL; }
+bool dji_action2_peer_protected(void) { return s_protect_peer; }
 
 void dji_action2_reset(void)
 {
@@ -506,6 +641,8 @@ void dji_action2_reset(void)
     s_last_result = 0;
     clear_status();
     s_sender = 0x02;
+    s_probe_count = 0;
+    s_ready_ms = 0;
     s_identity_probe_waiting = false;
     s_identity_probe_received = false;
 }
@@ -520,6 +657,8 @@ void dji_action2_detach(void)
 
 esp_err_t dji_action2_trigger_pairing(void)
 {
+    if (!s_identity_ready) return ESP_ERR_INVALID_STATE;
+    s_approval_requested = false;
     static const uint8_t trigger[] = {0x01, 0x00};
     static const uint8_t session_wake[] = {0x04, 0x00};
 
@@ -536,20 +675,24 @@ esp_err_t dji_action2_trigger_pairing(void)
     vTaskDelay(pdMS_TO_TICKS(200));
     if (result == ESP_OK) {
         // Official capture starts with 02 -> 07, flags 40, 07/19, empty payload.
-        // Controlled experiment: select the observed official sender only for
-        // the exact captured reply. Unknown/absent replies retain sender 02.
+        // Unknown or missing replies retain sender 02.
         s_sender = 0x02;
         s_identity_probe_received = false;
         s_identity_probe_waiting = true;
-        esp_err_t probe_result = send_duml(0x07, 0x40, 0x07, 0x19, NULL, 0);
-        ESP_LOGI(TAG, "07/19 identity probe sent: %s", esp_err_to_name(probe_result));
-        for (unsigned ms = 0; probe_result == ESP_OK &&
-             !s_identity_probe_received && ms < 2000 &&
-             connect_logic_get_state() == BLE_CONNECTED; ms += 20) {
-            vTaskDelay(pdMS_TO_TICKS(20));
+        // Retry only the read-only identity query. A late valid response to
+        // either request is useful until the pairing sender is committed.
+        for (unsigned attempt = 1; attempt <= 2 && !s_identity_probe_received &&
+             connect_logic_get_state() == BLE_CONNECTED; ++attempt) {
+            s_probe_count = attempt;
+            esp_err_t probe_result = send_duml(0x07, 0x40, 0x07, 0x19, NULL, 0);
+            for (unsigned ms = 0; !s_identity_probe_received && ms < (probe_result == ESP_OK ? 2000U : 100U) &&
+                 connect_logic_get_state() == BLE_CONNECTED; ms += 20)
+                vTaskDelay(pdMS_TO_TICKS(20));
         }
         s_identity_probe_waiting = false;
-        ESP_LOGI(TAG, "Pairing with sender=0x%02x (identifier unchanged)", s_sender);
+        if (connect_logic_get_state() != BLE_CONNECTED) return ESP_ERR_INVALID_STATE;
+        if (s_identity_probe_received) s_sender = 0x53;
+        ESP_LOGI(TAG, "Pairing with sender=0x%02x (board ID ending %.4s)", s_sender, (char *)s_pair_request + 12);
     }
     if (result == ESP_OK) {
         result = send_duml(0xf0, 0x40, 0x00, 0x2b, session_wake, sizeof(session_wake));
@@ -573,6 +716,11 @@ esp_err_t dji_action2_trigger_pairing(void)
 
 static esp_err_t begin_session(bool selected)
 {
+#ifndef QUADREC_SELECTED_LINK
+    s_idle_closing = false;
+#endif
+    s_ready_ms = 0;
+    s_probe_count = 0;
     s_selected_session = selected;
     clear_status();
     s_official_heartbeat_replies = 0;
@@ -583,13 +731,25 @@ static esp_err_t begin_session(bool selected)
     ble_set_notify_callback(notification_handler);
     ble_set_state_callback(disconnect_handler);
 
+    /* These reads only produce debug dumps. Keep all subscriptions and the
+     * identity handshake, but don't queue debug reads on an automatic resume. */
+#ifdef QUADREC_SELECTED_LINK
+    const bool debug_reads = true;
+#else
+    ble_diagnostics_t remote;
+    ble_get_diagnostics(&remote);
+    portENTER_CRITICAL(&s_profiles_mux);
+    const bool debug_reads = selected || !s_remembered || remote.address_type != s_address_type ||
+                             memcmp(s_mac, s_ble_profile.remote_bda, sizeof(s_mac));
+    portEXIT_CRITICAL(&s_profiles_mux);
+#endif
     if (s_ble_profile.read_char_handle != 0) {
         ble_register_notify(s_ble_profile.conn_id, s_ble_profile.read_char_handle);
-        ble_read(s_ble_profile.conn_id, s_ble_profile.read_char_handle);
+        if (debug_reads) ble_read(s_ble_profile.conn_id, s_ble_profile.read_char_handle);
     }
-    ble_read(s_ble_profile.conn_id, s_ble_profile.notify_char_handle);
+    if (debug_reads) ble_read(s_ble_profile.conn_id, s_ble_profile.notify_char_handle);
     ble_register_notify(s_ble_profile.conn_id, s_ble_profile.write_char_handle);
-    ble_read(s_ble_profile.conn_id, s_ble_profile.write_char_handle);
+    if (debug_reads) ble_read(s_ble_profile.conn_id, s_ble_profile.write_char_handle);
     return dji_action2_trigger_pairing();
 }
 
@@ -711,6 +871,8 @@ void dji_action2_get_state(dji_action2_state_t *state)
     ble_diagnostics_t diagnostics;
     ble_get_diagnostics(&diagnostics);
     *state = (dji_action2_state_t) {
+        .link = {.sender = s_stage == DJI_ACTION2_READY ? s_sender : 0, .probes = s_probe_count,
+                 .ready_ms = s_ready_ms, .status_count = s_polled_status_replies},
         .stage = s_stage,
         .recording = s_recording,
         .recording_valid = recording_fresh(),
@@ -726,4 +888,14 @@ void dji_action2_get_state(dji_action2_state_t *state)
         state->snapshot.starting = s_polled_status_raw == 0x41 &&
             (TickType_t)(xTaskGetTickCount() - s_record_state_tick) < pdMS_TO_TICKS(5000);
     }
+    portENTER_CRITICAL(&s_profiles_mux);
+    state->link.saved_count = s_profiles.count;
+    for (unsigned i = 0; i < s_profiles.count; ++i) {
+        const uint8_t *p = s_profiles.peer[i];
+        state->link.saved_suffix[i] = ((uint32_t)p[3] << 16) | ((uint32_t)p[4] << 8) | p[5];
+    }
+    portEXIT_CRITICAL(&s_profiles_mux);
+    if (s_identity_ready)
+        for (unsigned i = 12; i <= 15; ++i)
+            state->link.board_suffix = state->link.board_suffix * 10 + (s_pair_request[i] - '0');
 }

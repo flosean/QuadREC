@@ -7,6 +7,8 @@
 
 esp_err_t camera_controller_init(void);
 void camera_controller_start(void);
+void camera_controller_prepare_restart(void);
+const char *camera_controller_pair_issue(void);
 void camera_controller_cancel_wake(void);
 const char *camera_controller_wake_status(void);
 const char *camera_controller_recovery_status(void);

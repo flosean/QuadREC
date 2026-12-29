@@ -2,6 +2,20 @@
 
 Select `action2`, restart the module and [pair the camera](user-journey.md#4-select-and-pair-a-camera). Action 2 is the default on a new installation. If the module already has a saved camera, turn it on and wait for reconnection. Startup, connection and status checks leave the camera's shooting mode unchanged.
 
+## Switching between cameras
+
+Each board has its own stable Action 2 remote ID. On the first connection after upgrading, approve the new remote on the camera if prompted. The board imports its previous camera and remembers up to five Action 2 cameras across restarts. It controls one at a time.
+
+1. Wake the camera you want. For a new camera, use **Find cameras** and choose its address, or turn the other cameras off and hold BOOT for about two seconds. Confirm on the camera if prompted.
+2. To return to another saved camera, finish recording and saving, then turn off the current camera and wake the other one. Leave BOOT alone. The board tries the last camera first. If several are awake, use **Find cameras** for a specific choice.
+3. Check the remote icon and standby status before recording. The configurator shows the saved count and address endings in order of last use. Adding a sixth verified camera replaces the least recently used one.
+
+Starting with 2.0.1, one scan checks all five saved addresses. The last camera gets priority throughout the one-second scan. If it is absent, the most recently used eligible camera seen in that scan is tried next. Detecting the loss of an existing link, camera startup, and Bluetooth setup take additional time.
+
+Automatic switching requires ground conditions. An armed, failsafe or stale flight controller state, an interrupted recording or a pending stop can keep the module looking for the original camera. With no flight controller seen since boot, the module permits bench testing.
+
+In Flight 2.0.1, a previously confirmed standby camera that goes completely silent on the ground triggers a disconnect request after about three seconds. Any incoming notification restarts this interval. Loss of the status field alone does not trigger it. The time to close the link, reconnect and confirm the new camera is additional. Recording, saving and unresolved record requests retain the normal recovery timing.
+
 ## Start and stop recording
 
 Set the camera to video. Once the camera reports standby, briefly press BOOT or use the configured Betaflight control. Check the camera and OSD before taking off. After stopping, wait for the camera to finish saving before removing power.

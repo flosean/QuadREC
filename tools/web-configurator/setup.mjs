@@ -131,3 +131,51 @@ export function sampleLayout(rows, lines, camera, extended, scenario = 'recordin
       protectedLine, unsupported: [...unsupported]};
   });
 }
+// Older boards omit this extension. Never present a scan sample as live RSSI.
+export function action2Link(info) {
+  const a = info.diagnostics?.a2;
+  if (info.camera !== 2 || info.wifi_active || a?.v !== 1) return null;
+  const connected = info.phase === 7 && [2, 83].includes(a.sender);
+  const role = !connected ? '' : a.sender === 83 ? 'Remote' : 'App';
+  const signal = connected && Number.isInteger(a.rssi) && a.rssi >= -127 && a.rssi <= 20 ? a.rssi + ' dBm' : '';
+  const seconds = ms => (ms / 1000).toFixed(1) + ' s';
+  const rows = [
+    ['Connection', role || 'Not confirmed'],
+    ['Live signal', signal || 'Unavailable'],
+    ['BLE connections / disconnects', a.links + ' / ' + a.drops],
+    ['Searches / discovery timeouts', a.scans + ' / ' + a.timeouts],
+    ['Identity queries', String(a.probes)],
+  ];
+  if (Number.isInteger(a.saved) && a.saved >= 0 && a.saved <= 5) {
+    rows.push(['Saved Action 2 cameras', a.saved + ' / 5']);
+    if (a.recent) rows.push(['Address endings, most recent first', a.recent.split(',').join(' · ')]);
+    if (a.board_id) rows.push(['Board ID ending', a.board_id]);
+  }
+  if (connected && a.ready_ms) rows.push(a.reconnect_ms ?
+    ['Last disconnect to approval', seconds(a.reconnect_ms)] : ['Power on to approval', seconds(a.ready_ms)]);
+  if (a.drops) rows.push(['Last disconnect', a.reason === 8 ? 'Bluetooth timeout (0x08)' :
+    'Code 0x' + Number(a.reason).toString(16).padStart(2, '0')]);
+  return {role, signal, rows};
+}
+
+export function pairingFailure(info) {
+  const a = info.camera === 2 && info.diagnostics?.a2;
+  const issues = {
+    peer: 'The camera address changed. Search again and check the address.',
+    lost: 'Bluetooth disconnected during pairing. Keep the camera awake and try again.',
+    status: 'The camera accepted the connection but did not confirm its recording status. Wait for standby and retry.',
+    approval: 'Pairing was not confirmed. Check the camera screen and approve the connection.',
+    setup: 'The camera did not start a control session. Check the camera model and try again.',
+    not_seen: 'The selected camera stopped advertising. Wake it, disconnect other remotes and search again.',
+    opening: 'Bluetooth did not connect. Move the camera closer and try again.',
+    open_failed: 'Bluetooth could not open the connection. Disconnect other remotes and try again.',
+    discovery: 'Bluetooth disconnected while checking camera controls. Try again with the camera nearby.',
+    discovery_timeout: 'The camera took too long to provide Bluetooth controls. Keep it awake and try again.',
+    unsupported: 'The device does not provide the expected camera controls. Check the camera model.',
+    services: 'The camera did not enable Bluetooth notifications. Reconnect and try again.',
+  };
+  const reason = a?.v === 1 && (issues[a.issue] || issues[a.step]);
+  return (reason || ({9: 'Camera not found. Wake it and search again.',
+    10: issues.unsupported, 11: issues.approval, 12: issues.status})[info.phase] ||
+    'Selected camera not verified. Check the camera and try again.') + ' Saved pairing unchanged.';
+}

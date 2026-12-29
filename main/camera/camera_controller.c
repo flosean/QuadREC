@@ -20,6 +20,7 @@
 #endif
 #include <stdatomic.h>
 #include "camera_picker.h"
+#include "ble_saved_scan.h"
 #include "dji_wake.h"
 #include "recording_feedback.h"
 #include "dji/dji_nano.h"
@@ -32,6 +33,8 @@ static uint32_t s_feedback_generation;
 static uint32_t s_manual_sequence;
 static bool s_manual_target;
 static bool s_manual_pairing;
+static _Atomic(const char *) s_action2_issue = "";
+const char *camera_controller_pair_issue(void) { return s_action2_issue; }
 static uint8_t s_stop_countdown;
 static bool s_stop_review;
 static atomic_flag s_request_lock = ATOMIC_FLAG_INIT;
@@ -275,6 +278,75 @@ static void detach_action2(void)
     }
 }
 
+void camera_controller_prepare_restart(void)
+{
+    /* A reset with a live link leaves the camera waiting for its supervision
+     * timeout. Suppress automatic reconnect and give BLE time to close. */
+    if (s_initialized && s_selected == CAMERA_PROTOCOL_DJI_ACTION2 &&
+        s_ble_profile.connection_status.is_connected) detach_action2();
+}
+
+/* Called from the BLE task as well as the reconnect worker. Never access
+ * NVS here. The worker checks durable STOP intent before and after the link. */
+static bool switch_idle(void)
+{
+    if (!management_ground_allowed() || s_command_busy || dji_action2_peer_protected() ||
+        !management_stop_healthy()) return false;
+    portENTER_CRITICAL(&s_feedback_mux);
+    bool stopping = s_stop_review || s_stop_countdown;
+    portEXIT_CRITICAL(&s_feedback_mux);
+    return !stopping;
+}
+
+static bool allow_alternate_open(void)
+{
+    return s_dji_worker == DJI_RECONNECTING && switch_idle();
+}
+
+static bool can_switch_action2(void)
+{
+    bool pending;
+    uint8_t remaining;
+    return switch_idle() && management_stop_load(&pending, &remaining) == ESP_OK && !pending;
+}
+
+static bool action2_idle_recovery(bool confirm)
+{
+    if (s_dji_worker != DJI_IDLE || !switch_idle()) return false;
+    portENTER_CRITICAL(&s_feedback_mux);
+    bool unresolved = s_record_feedback.pending || s_record_feedback.target_valid ||
+                      s_record_feedback.was_recording;
+    portEXIT_CRITICAL(&s_feedback_mux);
+    if (unresolved) return false;
+    if (!confirm) return true;
+    if (atomic_flag_test_and_set(&s_request_lock)) return false;
+    bool allowed = can_switch_action2() && s_dji_worker == DJI_IDLE && switch_idle();
+    atomic_flag_clear(&s_request_lock);
+    return allowed;
+}
+
+static bool confirm_alternate(void)
+{
+    dji_action2_state_t active;
+    dji_action2_get_state(&active);
+    if (!active.recording_valid || active.recording || active.saving || active.command_pending ||
+        atomic_flag_test_and_set(&s_request_lock)) return false;
+    bool accepted = s_dji_worker == DJI_RECONNECTING && can_switch_action2() &&
+                    s_ble_profile.connection_status.is_connected && dji_action2_confirm_selected();
+    if (accepted) {
+        /* Discard stale flight requests and telemetry belonging to the old peer. */
+        portENTER_CRITICAL(&s_feedback_mux);
+        ++s_manual_sequence;
+        ++s_feedback_generation;
+        s_manual_pairing = true;
+        s_record_feedback = (recording_feedback_t){0};
+        s_telemetry = (camera_telemetry_t){0};
+        portEXIT_CRITICAL(&s_feedback_mux);
+    }
+    atomic_flag_clear(&s_request_lock);
+    return accepted;
+}
+
 static void reconnect_task(void *argument)
 {
     (void)argument;
@@ -285,6 +357,9 @@ static void reconnect_task(void *argument)
     uint8_t address_type;
     const TickType_t interval = pdMS_TO_TICKS(1000);
     TickType_t last_attempt = xTaskGetTickCount() - interval;
+    bool first_link = true;
+    bool retry_primary = false;
+    uint8_t skipped = 0;
 
     while (!dji_action2_is_ready() && s_dji_worker == DJI_RECONNECTING &&
            dji_action2_get_profile(address, &address_type)) {
@@ -295,20 +370,55 @@ static void reconnect_task(void *argument)
         last_attempt = xTaskGetTickCount();
 
         if (picker_link_begin(false, NULL) == PICK_BLOCKED) continue;
+        /* One scan for the entire saved set. Only a completed scan without
+         * the primary can open an alternate, never a failed GATT exchange. */
+        ble_alternates_t list = {0};
         ble_set_reconnect_target(address, address_type);
-        int connected = connect_logic_ble_connect(true);
+        if (!retry_primary && dji_action2_alternate(1, list.peers[0], &list.peers[0][6]) &&
+            can_switch_action2()) {
+            list.count = 1;
+            while (list.count < 4 && dji_action2_alternate(list.count + 1, list.peers[list.count],
+                                                           &list.peers[list.count][6])) ++list.count;
+            list.skipped = skipped;
+            ble_offer_alternates(&list, allow_alternate_open);
+        }
+        int connected = connect_logic_ble_connect_target(&first_link);
+        unsigned choice = ble_chosen_alternate();
+        retry_primary = !choice && !ble_reconnect_target_absent();
+        /* A saved peer that advertises but never verifies must not starve
+         * the others. A successful verification exits the worker. */
+        if (choice && choice <= list.count) skipped |= (uint8_t)(1u << (choice - 1));
+        else skipped = 0;
         picker_link_end();
         if (connected != 0) continue;
-        if (s_dji_worker == DJI_RECONNECTING && dji_action2_begin_session() == ESP_OK) {
-            for (int i = 0; i < 100 && s_dji_worker == DJI_RECONNECTING && !dji_action2_is_ready() &&
+        bool alternate = choice != 0;
+        if (choice > list.count) {
+            detach_action2();
+            continue;
+        }
+        if (alternate) {
+            memcpy(address, list.peers[choice - 1], 6);
+            address_type = list.peers[choice - 1][6];
+        }
+        ble_diagnostics_t remote;
+        ble_get_diagnostics(&remote);
+        if (s_dji_worker == DJI_RECONNECTING && remote.address_type == address_type &&
+            !memcmp(address, s_ble_profile.remote_bda, 6) && (!alternate || can_switch_action2()) &&
+            (alternate ? dji_action2_begin_selected() : dji_action2_begin_session()) == ESP_OK) {
+            int deadline = 100;
+            for (int i = 0; i < deadline && s_dji_worker == DJI_RECONNECTING &&
                             s_ble_profile.connection_status.is_connected; ++i) {
+                if (alternate && !management_ground_allowed()) break;
+                if (dji_action2_is_ready() && (!alternate || confirm_alternate())) {
+                    s_phase = CAMERA_PHASE_READY;
+                    ESP_LOGI(TAG, "Action 2 session restored%s", alternate ? " (saved alternate)" : "");
+                    break;
+                }
+                /* Allow time for a human approval plus the first fresh report. */
+                if (dji_action2_approval_requested() && management_ground_allowed()) deadline = 600;
                 vTaskDelay(pdMS_TO_TICKS(100));
             }
-            if (dji_action2_is_ready()) {
-                s_phase = CAMERA_PHASE_READY;
-                ESP_LOGI(TAG, "Action 2 session restored");
-                break;
-            }
+            if (s_phase == CAMERA_PHASE_READY && dji_action2_is_ready()) break;
         }
         if (s_dji_worker == DJI_RECONNECTING) detach_action2();
     }
@@ -384,6 +494,7 @@ static void pair_camera(bool use_saved)
         return;
     }
     bool targeted = pick == PICK_SELECTED;
+    if (targeted) s_action2_issue = "";
     if (explicit_pair || targeted || !use_saved) {
         camera_controller_cancel_wake();
         s_recovery = STATUS_IDLE;
@@ -406,7 +517,18 @@ static void pair_camera(bool use_saved)
     bool remembered = use_saved && s_selected == CAMERA_PROTOCOL_DJI_RSDK && s_rs_saved;
     if (targeted) ble_set_reconnect_target(peer, peer[6]);
     else if (remembered) ble_set_reconnect_target(s_rs_profile, s_rs_profile[6]);
-    int connected = connect_logic_ble_connect(remembered || targeted);
+    bool first_link = true;
+    bool selected_action2 = targeted && s_selected == CAMERA_PROTOCOL_DJI_ACTION2;
+    int connected = selected_action2 ? connect_logic_ble_connect_target(&first_link) :
+                                      connect_logic_ble_connect(remembered || targeted);
+    /* The list can outlive an advertising interval. Retry once, still pinned
+     * to the chosen address and type. Never repeat a protocol approval. */
+    if (selected_action2 && connected != 0 &&
+        !s_ble_profile.connection_status.is_connected && ble_connect_attempt_finished()) {
+        ble_set_reconnect_target(peer, peer[6]);
+        first_link = false;
+        connected = connect_logic_ble_connect_target(&first_link);
+    }
     ble_diagnostics_t remote;
     ble_get_diagnostics(&remote);
     bool wrong_peer = remembered && connected == 0 &&
@@ -423,6 +545,8 @@ static void pair_camera(bool use_saved)
             try_boot_wake();
         }
         if (targeted) {
+            if (selected_action2 && !picker_matches(s_ble_profile.remote_bda, remote.address_type) && !connected)
+                s_action2_issue = "peer";
             if (s_ble_profile.connection_status.is_connected) connect_logic_ble_disconnect();
             picker_finish(false, false);
         }
@@ -493,11 +617,11 @@ static void pair_camera(bool use_saved)
     } else {
         s_protocol = CAMERA_PROTOCOL_DJI_ACTION2;
         s_phase = CAMERA_PHASE_ACTION2_SESSION;
-        if (targeted) {
+        if (targeted || explicit_pair) {
             bool verified = false;
             if (dji_action2_begin_selected() == ESP_OK) {
                 for (unsigned i = 0; i < 600 && s_ble_profile.connection_status.is_connected; ++i) {
-                    if (!picker_matches(s_ble_profile.remote_bda, remote.address_type)) break;
+                    if (targeted && !picker_matches(s_ble_profile.remote_bda, remote.address_type)) break;
                     if (dji_action2_confirm_selected()) { verified = true; break; }
                     vTaskDelay(pdMS_TO_TICKS(100));
                 }
@@ -505,10 +629,13 @@ static void pair_camera(bool use_saved)
             dji_action2_state_t active;
             dji_action2_get_state(&active);
             if (!verified) {
+                s_action2_issue = !s_ble_profile.connection_status.is_connected ? "lost" :
+                    active.stage == DJI_ACTION2_READY ? "status" :
+                    active.stage == DJI_ACTION2_WAITING_APPROVAL ? "approval" : "setup";
                 detach_action2();
                 s_phase = CAMERA_PHASE_PAIR_REJECTED;
             }
-            picker_finish(verified, !active.profile_save_error);
+            if (targeted) picker_finish(verified, !active.profile_save_error);
         } else if (dji_action2_begin_session() != ESP_OK) s_phase = CAMERA_PHASE_PAIR_REJECTED;
     }
     picker_link_end();
@@ -597,7 +724,17 @@ static void auto_connect_task(void *argument)
         return;
     }
     if (management_active()) camera_controller_cancel_wake();
-    if (s_dji_worker == DJI_IDLE && !management_active() && (s_rs_saved || !picker_used()))
+    bool profile_error = false;
+    if (s_selected == CAMERA_PROTOCOL_DJI_ACTION2) {
+        dji_action2_state_t a2;
+        dji_action2_get_state(&a2);
+        profile_error = a2.profile_save_error;
+        if (profile_error) {
+            s_protocol = CAMERA_PROTOCOL_DJI_ACTION2;
+            s_phase = CAMERA_PHASE_SCAN_FAILED;
+        }
+    }
+    if (!profile_error && s_dji_worker == DJI_IDLE && !management_active() && (s_rs_saved || !picker_used()))
         pair_camera(s_rs_saved);
     /* The BLE callback only invalidates the link. Restore the full R SDK session
      * here, including approval, version query and status subscription. */
@@ -630,6 +767,7 @@ static esp_err_t init_dji(void)
     if (s_selected == CAMERA_PROTOCOL_DJI_ACTION2) {
         s_pairing_code = 5160;
         dji_action2_init(action2_disconnected);
+        dji_action2_set_idle_policy(action2_idle_recovery);
     } else {
         esp_err_t result = dji_rs_sdk_init();
         if (result != ESP_OK) return result;
@@ -799,7 +937,11 @@ static void get_raw_state(camera_controller_state_t *state)
         state->command_pending |= action2.command_pending;
         state->profile_save_error = action2.profile_save_error;
         state->rssi = action2.rssi;
-        if (state->phase != CAMERA_PHASE_RECONNECTING) {
+        state->action2 = action2.link;
+        if (state->phase == CAMERA_PHASE_RECONNECTING) {
+            if (state->link_connected && dji_action2_approval_requested())
+                state->phase = CAMERA_PHASE_ACTION2_PAIRING;
+        } else {
             switch (action2.stage) {
             case DJI_ACTION2_SESSION_SETUP: state->phase = CAMERA_PHASE_ACTION2_SESSION; break;
             case DJI_ACTION2_WAITING_APPROVAL: state->phase = CAMERA_PHASE_ACTION2_PAIRING; break;

@@ -37,6 +37,8 @@ connect_state_t connect_logic_get_state(void);
 int connect_logic_ble_init(void);
 
 int connect_logic_ble_connect(bool is_reconnecting);
+/* For a pinned Action 2 peer. Empty scans leave first_link set. */
+int connect_logic_ble_connect_target(bool *first_link);
 
 int connect_logic_ble_disconnect(void);
 void receive_camera_disconnect_handler(void);

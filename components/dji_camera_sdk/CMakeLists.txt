@@ -9,6 +9,6 @@ idf_component_register(
          "logic/connect_logic.c"
          "logic/command_logic.c"
     INCLUDE_DIRS "utils/crc" "protocol" "ble" "data" "logic"
-    REQUIRES bt nvs_flash
+    REQUIRES bt nvs_flash esp_timer
 )
 

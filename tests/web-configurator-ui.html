@@ -340,6 +340,19 @@ try {
   if (!wifiTest) check(['Broadcasts sent · 2', directionDiag.wake_result, directionDiag.status_recovery]
     .every(t => $('control-snapshot').textContent.includes(t)), 'wake result and later recovery remain separate');
   $('wiring').open = false;
+  if (!wifiTest) {
+    directionDiag.a2 = {v: 1, sender: 83, rssi: -67, links: 2, drops: 1, scans: 5,
+      probes: 1, reason: 8, timeouts: 1, ready_ms: 7300, reconnect_ms: 2240};
+    await click('refresh');
+    check($('camera-protocol').textContent.includes('Remote · -67 dBm') &&
+      !$('link-details').hidden && $('link-snapshot').textContent.includes('2.2 s'), 'live remote identity and reconnection timing');
+    directionDiag.a2.sender = 2; directionDiag.a2.rssi = -128;
+    await click('refresh');
+    check($('camera-protocol').textContent.endsWith('App') && !$('link-snapshot').textContent.includes('-67'), 'stale RSSI cleared in App mode');
+    delete directionDiag.a2;
+    await click('refresh');
+    check($('link-details').hidden, 'older firmware hides Action 2 link diagnostics');
+  }
   delete state.diag_v;
   check(/TX GPIO1.*RX GPIO0.*Swapped.*Betaflight identified/.test($('control-snapshot').textContent),
     'UART diagnostics identify swapped module GPIOs and prior Betaflight handshake');

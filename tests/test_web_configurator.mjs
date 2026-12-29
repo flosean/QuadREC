@@ -7,7 +7,33 @@ import { SerialTransport } from '../tools/web-configurator/serial.mjs';
 import { HttpTransport } from '../tools/web-configurator/http.mjs';
 import { sha256Fallback, sha256 } from '../tools/web-configurator/sha256.mjs';
 import { createHash, randomBytes } from 'node:crypto';
-import { settingsPolicy, pairingBlock, sampleLayout, controlHistory } from '../tools/web-configurator/setup.mjs';
+import { settingsPolicy, pairingBlock, sampleLayout, controlHistory, action2Link, pairingFailure } from '../tools/web-configurator/setup.mjs';
+
+test('Action 2 link details use confirmed mode and live signal only', () => {
+  const a2 = {v: 1, sender: 83, rssi: -67, links: 3, drops: 2, scans: 7, probes: 2,
+    reason: 8, timeouts: 1, ready_ms: 27000, reconnect_ms: 2430};
+  const info = {camera: 2, phase: 7, diagnostics: {a2}};
+  assert.equal(action2Link(info).role, 'Remote');
+  assert.equal(action2Link(info).signal, '-67 dBm');
+  assert.equal(Object.fromEntries(action2Link(info).rows)['Last disconnect to approval'], '2.4 s');
+  assert.equal(Object.fromEntries(action2Link(info).rows)['Saved Action 2 cameras'], undefined);
+  Object.assign(a2, {saved: 2, recent: '00ABCD,556677', board_id: '0012'});
+  const rows = Object.fromEntries(action2Link(info).rows);
+  assert.equal(rows['Saved Action 2 cameras'], '2 / 5');
+  assert.equal(rows['Address endings, most recent first'], '00ABCD · 556677');
+  assert.equal(rows['Board ID ending'], '0012');
+  a2.sender = 2; a2.rssi = -128;
+  assert.equal(action2Link(info).role, 'App');
+  assert.equal(action2Link(info).signal, '');
+  assert.equal(action2Link({...info, phase: 8}).role, '');
+  assert.equal(action2Link({...info, wifi_active: true}), null);
+  assert.equal(action2Link({camera: 2}), null);
+  a2.step = 'discovery_timeout';
+  assert.match(pairingFailure(info), /too long/);
+  a2.issue = 'approval';
+  assert.match(pairingFailure(info), /approve/);
+  assert.match(pairingFailure({camera: 2, phase: 9}), /not found/);
+});
 
 test('combined layout save verifies the count and reports a partial write without claiming success', async () => {
   const client = new Client({}), rows = ['A', 'B', 'C', 'D'], requests = [];

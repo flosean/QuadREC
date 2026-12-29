@@ -1,4 +1,4 @@
-# Set up and use QuadREC Flight 2.0.0
+# Set up and use QuadREC Flight 2.0.1
 
 Remove the propellers. Keep the flight controller (FC) disarmed and the camera in view. Start with a charged camera in video mode. Record a short clip on the camera itself to check storage and playback.
 
@@ -30,7 +30,7 @@ If USER1 is missing, check [PinioBox assignments](betaflight-setup.md#flight-con
 
 ## 4. Select and pair a camera
 
-Wake the target camera and disconnect competing apps or remotes. QuadREC uses one camera at a time and saves a separate target for each protocol. Action 2 is the default.
+Wake the target camera and disconnect competing apps or remotes. QuadREC uses one camera at a time. Starting with 2.0.1 it remembers up to [five Action 2 cameras](action2.md#switching-between-cameras) and one target for each other protocol. Action 2 is the default.
 
 1. Close serial tools and check that the module has power. Some FCs leave peripherals unpowered over USB. Open the [configurator](https://flosean.github.io/QuadREC/) in desktop Chrome or Edge.
 2. On **Device**, choose the wired UART from the dropdown. For example, choose **UART2** for TX2 and RX2 even if another UART also has MSP enabled. Click **Select FC USB port** and choose the flight controller.

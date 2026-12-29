@@ -19,6 +19,7 @@ typedef enum {
 
 typedef struct {
     dji_action2_stage_t stage;
+    action2_link_t link;
     bool recording;
     bool recording_valid;
     bool saving;
@@ -33,8 +34,15 @@ typedef struct {
 typedef void (*dji_action2_disconnect_callback_t)(void);
 
 void dji_action2_init(dji_action2_disconnect_callback_t disconnect_callback);
+#ifndef QUADREC_SELECTED_LINK
+/* Flight supplies ground and STOP policy. Registered before BLE starts. */
+void dji_action2_set_idle_policy(bool (*allowed)(bool confirm));
+#endif
 void dji_action2_load_profile(void);
 bool dji_action2_get_profile(uint8_t address[ESP_BD_ADDR_LEN], uint8_t *address_type);
+bool dji_action2_alternate(unsigned index, uint8_t address[6], uint8_t *address_type);
+bool dji_action2_approval_requested(void);
+bool dji_action2_peer_protected(void);
 void dji_action2_reset(void);
 void dji_action2_detach(void);
 esp_err_t dji_action2_begin_session(void);

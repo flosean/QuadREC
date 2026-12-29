@@ -9,6 +9,11 @@ static unsigned waits, replies, scans, disconnects;
 static bool request_failed, ack_failed, drop_after_notify;
 static unsigned delays, elapsed, link_at, handles_at, lost_at, cancellations;
 static bool pending;
+static unsigned forced_timeouts;
+static unsigned services_at = UINT32_MAX;
+bool ble_services_discovered(void) { return elapsed >= services_at; }
+void ble_discovery_timeout(void) { ++forced_timeouts; }
+void ble_target_scan(bool first_link) { (void)first_link; }
 void data_disconnected(void) {}
 void receive_camera_notify_handler(const uint8_t *data, size_t length) { (void)data; (void)length; }
 void ble_set_notify_callback(void (*callback)(const uint8_t *, size_t)) { (void)callback; }
@@ -102,6 +107,47 @@ int main(void)
            elapsed == 30000 && cancellations == 1 && disconnects == 0 && delays == 320);
     assert(timed_connect(45, UINT32_MAX, UINT32_MAX) == -1 &&
            elapsed == 30060 && cancellations == 0 && disconnects == 1);
+    bool first = true;
+    assert(ble_target_window(11, false, false, 60000000) == 80);
+    assert(ble_target_window(12, false, false, 20000000) == 48);
+    assert(ble_target_window(15, false, true, 59999999) == 80);
+    assert(ble_target_window(15, false, true, 60000000) == 32);
+    assert(ble_target_window(15, true, false, 60000000) == 80);
+    assert(!forced_timeouts);
+    assert(connect_logic_ble_connect_target(&first) == -1 && first); /* empty scan */
+    pending = true;
+    link_at = handles_at = lost_at = UINT32_MAX;
+    elapsed = cancellations = 0;
+    assert(connect_logic_ble_connect_target(&first) == -1 && first);
+    assert(elapsed == 3500 && cancellations == 1 && !forced_timeouts);
+    elapsed = disconnects = 0;
+    link_at = 40; handles_at = lost_at = UINT32_MAX;
+    assert(connect_logic_ble_connect_target(&first) == -1 && !first);
+    assert(elapsed == 3240 && disconnects == 1 && forced_timeouts == 1);
+    first = true;
+    elapsed = 0;
+    services_at = 3240;
+    assert(connect_logic_ble_connect_target(&first) == -1 && !first);
+    assert(elapsed == 4540 && disconnects == 2 && forced_timeouts == 2);
+    first = true;
+    elapsed = 0;
+    handles_at = 3500;
+    assert(connect_logic_ble_connect_target(&first) == 0 && elapsed == 3500 && !first);
+    assert(disconnects == 2 && forced_timeouts == 2);
+    services_at = UINT32_MAX;
+    /* A first response can take most of the deadline. Do not give up early. */
+    s_ble_profile.connection_status.is_connected = false;
+    first = true;
+    elapsed = 0;
+    handles_at = 3240;
+    assert(connect_logic_ble_connect_target(&first) == 0 && elapsed == 3240);
+    assert(!first && disconnects == 2 && forced_timeouts == 2);
+    s_ble_profile.connection_status.is_connected = false;
+    s_ble_profile.handle_discovery.write_char_handle_found = false;
+    elapsed = 0;
+    handles_at = 5200;
+    assert(connect_logic_ble_connect_target(&first) == 0 && elapsed == 5240);
+    assert(connect_logic_ble_connect_target(&first) == -1 && connect_state == BLE_CONNECTED);
     puts("DJI handshake ACK/approval ordering, rejection, truncation and nonblocking disconnect passed.");
     return 0;
 }

@@ -19,6 +19,7 @@ static bool maintenance, manual_pair, re_pair_during_delay;
 static bool live_status;
 static unsigned registered_at;
 bool ble_client_registered(void) { return xTaskGetTickCount() >= registered_at; }
+bool ble_connect_attempt_finished(void) { return !s_ble_profile.connection_status.is_connected; }
 static bool profile_present, wake_saved, wrong_type, missing, sleeping, recording_now;
 static unsigned wake_count;
 static unsigned subscriptions, shutters;
@@ -91,7 +92,36 @@ BaseType_t xTaskCreate(void (*task)(void *), const char *name, unsigned stack,
     return pdPASS;
 }
 uint32_t esp_random(void) { return 1234; }
-void ble_set_reconnect_target(const uint8_t *address, uint8_t type) { (void)address; (void)type; }
+static unsigned selected_targets;
+static bool second_attempt_ok;
+static bool flight, protected_peer, test_list, accepted, armed_during_link;
+static uint8_t targets[8];
+static unsigned searched;
+static ble_alternates_t offered;
+static unsigned chosen;
+static bool (*can_open)(void);
+void ble_offer_alternates(const ble_alternates_t *list, bool (*allowed)(void)) {
+    offered = *list; can_open = allowed;
+}
+unsigned ble_chosen_alternate(void) { return chosen; }
+bool management_ground_allowed(void) { return !flight; }
+bool dji_action2_peer_protected(void) { return protected_peer; }
+bool dji_action2_approval_requested(void) { return false; }
+bool dji_action2_alternate(unsigned index, uint8_t address[6], uint8_t *type) {
+    if (!test_list || index > 2) return false;
+    memset(address, (int)index+1, 6);
+    *type = 0;
+    return true;
+}
+void ble_set_reconnect_target(const uint8_t *address, uint8_t type) {
+    offered.count = 0;
+    chosen = 0;
+    if (test_list) { assert(searched < sizeof(targets)); targets[searched++] = address[0]; }
+    if (s_selected == CAMERA_PROTOCOL_DJI_ACTION2 && picker_pairing()) {
+        assert(address[0] == 88 && type == 0);
+        ++selected_targets;
+    }
+}
 void ble_get_diagnostics(ble_diagnostics_t *d) { d->address_type = wrong_type ? 1 : 0; }
 int nvs_open(const char *name, int mode, nvs_handle_t *h) { (void)name; (void)mode; *h = 1; return ESP_OK; }
 int nvs_set_blob(nvs_handle_t h, const char *key, const void *value, size_t length) {
@@ -120,10 +150,33 @@ int connect_logic_ble_connect(bool remembered) {
     if (s_selected == CAMERA_PROTOCOL_DJI_ACTION2 && remembered) {
         assert(action_attempts < 3);
         action_started[action_attempts++] = tick;
+        if (action_attempts == 2 && second_attempt_ok) {
+            s_ble_profile.remote_bda[0] = 88;
+            link = BLE_CONNECTED;
+            s_ble_profile.connection_status.is_connected = true;
+            return 0;
+        }
         tick += action_attempts == 1 ? 250 : 1250;
         return -1;
     }
     link = BLE_CONNECTED; s_ble_profile.connection_status.is_connected = true; return 0;
+}
+int connect_logic_ble_connect_target(bool *first_link) {
+    assert(s_selected == CAMERA_PROTOCOL_DJI_ACTION2);
+    if (test_list && offered.count && !scan_error) {
+        assert(offered.count == 2 && can_open());
+        ble_saved_match_t seen = {0};
+        const uint8_t address[6] = {3,3,3,3,3,3};
+        ble_saved_observe(&offered, &seen, address, 0, -85);
+        chosen = seen.slot;
+        assert(chosen == 2);
+        memset(s_ble_profile.remote_bda, 3, 6);
+        s_ble_profile.connection_status.is_connected = true;
+        if (armed_during_link) flight = true;
+        return 0;
+    }
+    if (picker_pairing()) assert(*first_link == (action_attempts == 0));
+    return connect_logic_ble_connect(true);
 }
 int connect_logic_ble_disconnect(void) {
     if (fail_disconnect) return -1;
@@ -147,21 +200,25 @@ void dji_rs_sdk_get_snapshot(camera_snapshot_t *snapshot) {
     *snapshot = (camera_snapshot_t){.valid = live_status, .sleeping = sleeping, .power_on = !sleeping, .recording = recording_now};
 }
 void dji_action2_init(dji_action2_disconnect_callback_t callback) { ++action_init; assert(callback == action2_disconnected); }
+void dji_action2_set_idle_policy(bool (*allowed)(bool)) { assert(allowed == action2_idle_recovery); }
 void dji_action2_load_profile(void) {}
 bool dji_action2_get_profile(uint8_t address[6], uint8_t *type) {
     if (address) memset(address, 1, 6);
     if (type) *type = 0;
-    return action_attempts < 3;
+    return test_list ? searched < 6 : action_attempts < 3;
 }
 void dji_action2_reset(void) {}
 void dji_action2_detach(void) {}
 esp_err_t dji_action2_begin_session(void) { return ESP_OK; }
-esp_err_t dji_action2_begin_selected(void) { return ESP_OK; }
+esp_err_t dji_action2_begin_selected(void) {
+    if (test_list) { assert(!flight); accepted = true; }
+    return ESP_OK;
+}
 bool dji_action2_confirm_selected(void) { return true; }
 esp_err_t dji_action2_trigger_pairing(void) { return ESP_OK; }
 esp_err_t dji_action2_set_recording(bool recording, bool auto_video) { (void)recording; (void)auto_video; return ESP_OK; }
-bool dji_action2_is_ready(void) { return false; }
-void dji_action2_get_state(dji_action2_state_t *state) { *state = (dji_action2_state_t){0}; }
+bool dji_action2_is_ready(void) { return accepted; }
+void dji_action2_get_state(dji_action2_state_t *state) { *state = (dji_action2_state_t){.recording_valid=accepted}; }
 esp_err_t gopro_init(bool auto_wake) { (void)auto_wake; return ESP_OK; }
 void gopro_start(void) {}
 esp_err_t gopro_request_recording(bool recording) { ++record_calls; last_target = recording; return record_error; }
@@ -326,6 +383,23 @@ static void test_wake_worker(void)
     rs_init = ble_init_count = tick = 0;
 }
 int main(void) {
+    /* All four alternates can be heard in one window. Address and type must
+     * match, and the newest saved peer wins even at a weaker signal. */
+    ble_alternates_t group = {.count=4, .peers={{2},{3},{4},{5}}};
+    ble_saved_match_t match = {0};
+    ble_saved_observe(&group, &match, group.peers[0], 1, -20);
+    ble_saved_observe(&group, &match, (uint8_t[6]){6}, 0, -20);
+    assert(!match.slot);
+    ble_saved_observe(&group, &match, group.peers[3], 0, -70);
+    assert(match.slot == 4);
+    ble_saved_observe(&group, &match, group.peers[1], 0, -90);
+    ble_saved_observe(&group, &match, group.peers[2], 0, -30);
+    assert(match.slot == 2 && match.rssi == -90);
+    group.skipped = 2;
+    match = (ble_saved_match_t){0};
+    ble_saved_observe(&group, &match, group.peers[1], 0, -30);
+    ble_saved_observe(&group, &match, group.peers[2], 0, -80);
+    assert(match.slot == 3);
     test_wake_worker();
     camera_controller_state_t state;
     rs_init_result = ESP_ERR_NO_MEM;
@@ -336,6 +410,35 @@ int main(void) {
     selected = CAMERA_PROTOCOL_DJI_ACTION2;
     assert(camera_controller_init() == ESP_OK);
     assert(rs_init == 1 && action_init == 1 && ble_init_count == 1);
+    assert(action2_idle_recovery(false) && action2_idle_recovery(true));
+    flight = true; assert(!action2_idle_recovery(false)); flight = false;
+    saved_pending = true; assert(!action2_idle_recovery(true)); saved_pending = false;
+    s_command_busy = true; assert(!action2_idle_recovery(true)); s_command_busy = false;
+    s_record_feedback.pending = true; assert(!action2_idle_recovery(false));
+    s_record_feedback = (recording_feedback_t){.target_valid=true};
+    assert(!action2_idle_recovery(true));
+    s_record_feedback = (recording_feedback_t){.was_recording=true};
+    assert(!action2_idle_recovery(false));
+    s_record_feedback = (recording_feedback_t){0};
+    s_dji_worker = DJI_PAIR_QUEUED; assert(!action2_idle_recovery(true)); s_dji_worker = DJI_IDLE;
+    assert(can_switch_action2());
+    protected_peer = true; assert(!can_switch_action2()); protected_peer = false;
+    saved_pending = true; assert(!can_switch_action2()); saved_pending = false;
+    s_stop_review = true; assert(!can_switch_action2()); s_stop_review = false;
+    s_stop_countdown = 1; assert(!can_switch_action2()); s_stop_countdown = 0;
+    save_error = ESP_FAIL; assert(!can_switch_action2()); save_error = ESP_OK;
+    test_list = missing = true;
+    for (unsigned i = 0; i < 4; ++i) {
+        searched = 0; flight = i == 0; scan_error = i == 1; armed_during_link = i == 2;
+        reconnect_task(NULL);
+        assert(searched == (i == 3 ? 1U : 6U) && accepted == (i == 3));
+        for (unsigned n = 0; n < searched; ++n) assert(targets[n] == 1);
+    }
+    assert(s_phase == CAMERA_PHASE_READY && s_manual_pairing && s_manual_sequence == 1);
+    test_list = missing = accepted = s_manual_pairing = false;
+    memset(s_ble_profile.remote_bda, 0, 6);
+    s_ble_profile.connection_status.is_connected = false;
+    s_manual_sequence = tick = 0;
     /* Fast failures wait for the one-second interval; slow scans add no delay. */
     start_reconnect();
     reconnect_task(NULL);
@@ -372,6 +475,25 @@ int main(void) {
     pair_camera_task(NULL);
     camera_controller_get_state(&state);
     assert(!state.command_pending && s_dji_worker == DJI_IDLE && s_phase == CAMERA_PHASE_ACTION2_SESSION);
+    camera_controller_prepare_restart();
+    assert(!s_ble_profile.connection_status.is_connected);
+    for (unsigned success = 0; success <= 1; ++success) {
+        second_attempt_ok = success != 0;
+        selected_targets = 0;
+        uint8_t address[6] = {88}, empty[] = {0};
+        char report[256];
+        assert(picker_begin(0) && picker_report(report, sizeof(report), 1) > 0);
+        observe(address, 0, -40, empty, 1, 0, PICK_DJI);
+        scan_end(true);
+        assert(picker_choose(pick.id, 0, 2));
+        action_attempts = 0;
+        s_dji_worker = DJI_PAIR_QUEUED;
+        pair_camera_task(NULL);
+        assert(action_attempts == 2 && selected_targets == 2 && !picker_busy());
+        assert(pick.phase == (success ? PICK_SAVED : PICK_FAILED));
+        camera_controller_prepare_restart();
+    }
+    second_attempt_ok = false;
     manual_pair = false;
     selected = CAMERA_PROTOCOL_DJI_RSDK;
     rs_init_result = ESP_OK;
