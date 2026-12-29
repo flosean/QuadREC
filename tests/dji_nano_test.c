@@ -89,6 +89,7 @@ static int ble_write_without_response(uint16_t conn, uint16_t handle, const uint
     return ESP_OK;
 }
 
+#include "../components/quadrec_camera/camera/dji/nano_session.c"
 #include "../main/camera/dji/dji_nano.c"
 
 static void frame(uint8_t src, uint16_t seq, uint8_t flags, uint16_t cmd, const uint8_t *p, size_t n)
@@ -204,8 +205,8 @@ int main(void)
     assert(!connected() && read_state().phase==CAMERA_PHASE_PAIR_REJECTED && saves==1);
     scenario=0;
     connect_logic_ble_connect(true);
-    reset_session(CAMERA_PHASE_SCANNING);
-    assert(open_session() && last_len==51 && last[5]==7 && last[9]==7 && last[10]==0x45);
+    nano_session_reset(CAMERA_PHASE_SCANNING, false);
+    assert(open_session(s_identifier) && last_len==51 && last[5]==7 && last[9]==7 && last[10]==0x45);
     assert(last[11]==32 && last[12]=='a' && last[43]=='b' && last[44]==4 && !memcmp(last+45,"2234",4));
     assert(read_state().phase==CAMERA_PHASE_VERIFYING && read_state().pairing_code==2234);
     push(0x81);
