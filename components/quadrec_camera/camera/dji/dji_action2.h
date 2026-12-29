@@ -44,3 +44,9 @@ esp_err_t dji_action2_trigger_pairing(void);
 esp_err_t dji_action2_set_recording(bool recording, bool auto_video);
 bool dji_action2_is_ready(void);
 void dji_action2_get_state(dji_action2_state_t *state);
+#ifdef QUADREC_SELECTED_LINK
+/* Register before connecting. Called on the Bluetooth callback, once per
+ * post-approval 02/70 sample, including unknown/transitional raw states. */
+void dji_action2_observe(void (*sample)(uint32_t received_ms));
+bool dji_action2_idle(void);
+#endif

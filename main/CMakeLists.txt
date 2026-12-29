@@ -1,16 +1,14 @@
 set(app_sources "app_main.c"
          "camera/camera_controller.c"
-         "camera/recording_feedback.c"
-         "camera/camera_telemetry.c"
          "betaflight/msp_v2.c"
          "betaflight/osd_messages.c"
          "betaflight/bf_control.c"
          "betaflight/bf_bridge.c"
          "platform/boot_button.c")
-set(app_requires driver esp_timer esp_app_format)
+set(app_requires driver esp_timer esp_app_format quadrec_camera)
 
-list(APPEND app_sources "camera/gopro/gopro.c" "camera/gopro/gopro_protocol.c"
-     "camera/dji/dji_action2.c" "camera/dji/dji_action2_status.c" "camera/dji/dji_duml.c" "camera/dji/dji_rs_sdk.c" "camera/dji/dji_nano.c"
+list(APPEND app_sources "camera/gopro/gopro.c"
+     "camera/dji/dji_nano.c"
      "management/protocol.c" "management/settings.c" "management/management.c" "management/ground_wifi.c" "management/reset.c")
 list(APPEND app_requires bt nvs_flash dji_camera_sdk app_update mbedtls esp_wifi esp_netif esp_event esp_http_server)
 

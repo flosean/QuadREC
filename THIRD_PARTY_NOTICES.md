@@ -36,9 +36,16 @@ The 18-byte `02/71` sample in [storage_limits](tests/dji_action2_test.c) comes f
 
 The desktop manager imports [pySerial 3.5](https://github.com/pyserial/pyserial/blob/v3.5/LICENSE.txt) from the user's Python environment. The browser configurator uses local JavaScript modules and browser APIs. Neither the Python runtime nor pySerial is bundled with the firmware.
 
+### Remote development builds
+
+- The S3 display initialization in [board.c](apps/remote/main/board.c) adapts the 480 × 480 initialization table in the CC0-1.0 board setup from Waveshare boards 0.3.9. See the [vendor example](https://github.com/waveshareteam/ESP32-S3-Touch-AMOLED-2.16/tree/73a358142681e2aca20a8d7f566864ae3ea98ef2). The project uses its own board initialization and read-only PMU access.
+- [Remote's lockfile](apps/remote/dependencies.lock) selects Espressif CO5300 2.2.0 and LCD touch 1.2.1, and Waveshare CST9217 2.0.0 for the board's CST9220. Copyright Espressif Systems (Shanghai) CO LTD and Waveshare. Include the Apache-2.0 notices from the managed components.
+- The S3 and Windows simulator use LVGL 9.6.1, copyright 2025 LVGL Kft, under MIT. Include its LICENCE.txt and COPYRIGHTS.md. Remote's [Noto Sans TC subsets](apps/remote/fonts/README.md) use [SIL OFL 1.1](apps/remote/fonts/OFL.txt).
+- The S3 package includes the ESP-IDF component notices, [TLSF notice](docs/licenses/tlsf-bsd.txt), Bluetooth controller terms and compiler runtime notices. Review the linked libraries for each new toolchain or firmware release.
+
 ## Protocol references
 
-These sources informed packet fields, identifiers and interoperability tests. The adapters in [main/camera](main/camera) implement their own control flow. The imported DJI code and the test packet are identified separately above.
+These sources informed packet fields, identifiers and interoperability tests. The adapters in [the shared camera component](components/quadrec_camera/camera) and [Flight](main/camera) implement their own control flow. The imported DJI code and the test packet are identified separately above.
 
 - **DJI Action 2.** [Florian Sauvé's mode and format tables](https://github.com/FLORIANSV35/MSP-control-dji-action2/blob/7050a8a9153d92dcbb06e0ff9f6fab7f09cb8b64/dji_action2/dji_action2.ino#L852-L963) informed the mode query, format display and optional switch to video. See the [MIT notices](docs/licenses/action2-mit.txt). [OpenSlate](https://github.com/myaicloud/OpenSlate/blob/348e21f11199f657def01cd2e89e9cdb3c40e95c/src/dji_camera.cpp#L683-L710) by FPVRookie documented the battery field offsets. Its [GPL and additional terms](https://github.com/myaicloud/OpenSlate/blob/348e21f11199f657def01cd2e89e9cdb3c40e95c/NOTICE) cover its own implementation. QuadREC uses the field layout and does not bundle that implementation.
 - **DJI Osmo Nano.** The [Nano protocol notes](docs/osmo-nano.md#protocol-references) credit GarminOsmoNano, Osmosis, DJI-ESP32-Remote and Action Multicam Remote for advertisement, session and camera-state observations.

@@ -1,13 +1,14 @@
 name: Publish configurator
 on:
   workflow_dispatch:
-  release:
-    types: [published, released]
   push:
     branches: [main]
     paths:
       - '.github/workflows/pages.yml'
+      - 'config/releases.json'
       - 'tools/build_pages.py'
+      - 'tools/firmware_images.py'
+      - 'tests/test_release_selection.py'
       - 'tools/web-configurator/**'
       - 'tools/web-installer/**'
       - 'tests/test_online.mjs'
@@ -21,17 +22,18 @@ concurrency:
 
 jobs:
   build:
-    if: github.repository == 'flosean/QuadREC' && (github.ref == 'refs/heads/main' || (github.event_name == 'release' && !github.event.release.prerelease))
+    if: github.repository == 'flosean/QuadREC' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: main
+          ref: ${{ github.sha }}
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
       - run: npm ci --prefix tools/web-installer --ignore-scripts --no-audit --no-fund
+      - run: python3 tests/test_release_selection.py
       - run: python3 tools/build_pages.py
         env:
           GH_TOKEN: ${{ github.token }}

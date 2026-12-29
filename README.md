@@ -14,6 +14,9 @@ An ESP32 connects to a spare flight controller (FC) UART and pairs with one came
 | Dual-slot firmware already installed | [Update the module](tools/web-configurator/README.md#update-the-module) or [connect and pair](#connect-and-pair) |
 | Setting up a radio or goggles | [Step-by-step guide](docs/user-journey.md) · [Recording modes and OSD templates](docs/camera-settings.md) |
 | Checking a specific camera | [Camera support](#camera-support) · [Hardware and software test results](docs/verification-status.md) |
+| Trying the handheld controller | [QuadREC Remote development guide](docs/remote.md) · [實機驗收表](docs/remote-bringup.zh-TW.md) |
+
+**QuadREC Remote is in development.** It has a separate ESP32-S3 build and a Windows simulator. The instructions, downloads and hardware results below refer to QuadREC Flight.
 
 ## Camera support
 

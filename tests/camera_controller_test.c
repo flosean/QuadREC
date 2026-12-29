@@ -401,7 +401,7 @@ int main(void) {
         uint8_t target[6] = {88}, empty[] = {0};
         char report[256];
         assert(picker_begin(0) && picker_report(report, sizeof(report), 1) > 0);
-        observe(target, 0, -40, empty, 1, 0);
+        observe(target, 0, -40, empty, 1, 0, PICK_DJI);
         scan_end(true);
         assert(picker_choose(pick.id, 0, 2));
         live_status = i != 1;

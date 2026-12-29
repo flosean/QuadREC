@@ -1,5 +1,6 @@
 #include "gopro.h"
-#include "gopro_protocol.h"
+#include "gopro_session.h"
+#include "gopro_gatt.h"
 #include "camera_picker.h"
 #include "management/management.h"
 
@@ -13,7 +14,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
 #include "freertos/task.h"
-#include "../camera_profile.h"
+#include "camera_profile.h"
 #include "nvs_flash.h"
 
 static const char *TAG = "GOPRO";
@@ -43,9 +44,7 @@ static portMUX_TYPE s_mux = portMUX_INITIALIZER_UNLOCKED;
 static camera_controller_state_t s_state;
 static TickType_t s_status_tick;
 static TickType_t s_format_tick;
-static bool s_all_status = true, s_format_enabled = true, s_format_valid;
-static const gopro_requests_t *s_requests = &gopro_legacy;
-static const uint8_t *s_keepalive;
+static bool s_format_enabled = true, s_format_valid;
 static char s_format[21];
 static esp_gatt_if_t s_interface = ESP_GATT_IF_NONE;
 static uint16_t s_conn;
@@ -53,16 +52,14 @@ static bool s_connected, s_auto_wake;
 static atomic_bool s_remembered;
 static esp_bd_addr_t s_address;
 static uint8_t s_address_type;
-static uint16_t s_service_start[2], s_service_end[2];
-/* Command, settings, query, network-management request/response pairs. */
-static uint16_t s_write[4], s_notify[4];
-/* Only the active exchange accepts notifications, filtered by connection
- * and characteristic. Its caller consumes the reply before the next write. */
-static gopro_rx_t s_rx;
+static gopro_handles_t s_handles;
+/* Keep the 2 KiB reassembly buffer in BSS. Initializing function pointers
+ * here would store the entire zero-filled buffer in every Flight image. */
+static gopro_session_t s_client;
 
 static void reset_rx(void)
 {
-    s_rx.expected = s_rx.used = s_rx.sequence = 0;
+    s_client.rx.expected = s_client.rx.used = s_client.rx.sequence = 0;
 }
 
 static esp_ble_scan_params_t s_scan = {
@@ -78,24 +75,13 @@ static void post(const event_t *event)
     if (xQueueSend(s_events, event, 0) != pdTRUE) atomic_store(&s_overflow, true);
 }
 
-static esp_bt_uuid_t gp_uuid(uint16_t id)
-{
-    esp_bt_uuid_t uuid = {.len = ESP_UUID_LEN_128, .uuid.uuid128 = {
-        0x1b, 0xc5, 0xd5, 0xa5, 0x02, 0x00, 0x46, 0x90,
-        0xe3, 0x11, 0x8d, 0xaa, 0, 0, 0xf9, 0xb5,
-    }};
-    uuid.uuid.uuid128[12] = id & 0xff;
-    uuid.uuid.uuid128[13] = id >> 8;
-    return uuid;
-}
-
 static void gap_callback(esp_gap_ble_cb_event_t kind, esp_ble_gap_cb_param_t *p)
 {
     bool scan = kind == ESP_GAP_BLE_SCAN_RESULT_EVT &&
         p->scan_rst.search_evt == ESP_GAP_SEARCH_INQ_RES_EVT &&
         p->scan_rst.adv_data_len <= sizeof(p->scan_rst.ble_adv);
     bool candidate = scan && gopro_advertisement(p->scan_rst.ble_adv, p->scan_rst.adv_data_len, false, s_auto_wake);
-    if (picker_gap(kind, p, candidate)) return;
+    if (picker_gap(kind, p, candidate ? PICK_GOPRO : 0)) return;
     /* A pairing candidate also qualifies for reconnect. */
     if (kind == ESP_GAP_BLE_SCAN_RESULT_EVT) {
         if (!scan) return;
@@ -145,12 +131,8 @@ static void gatt_callback(esp_gattc_cb_event_t kind, esp_gatt_if_t interface,
         }
         break;
     case ESP_GATTC_SEARCH_RES_EVT: {
-        esp_bt_uuid_t management = gp_uuid(0x0090);
-        const esp_bt_uuid_t *uuid = &p->search_res.srvc_id.uuid;
-        if (uuid->len == ESP_UUID_LEN_16 && uuid->uuid.uuid16 == 0xfea6) event.status = 0;
-        else if (uuid->len == ESP_UUID_LEN_128 &&
-                 memcmp(uuid->uuid.uuid128, management.uuid.uuid128, 16) == 0) event.status = 1;
-        else return;
+        event.status = gopro_service_index(&p->search_res.srvc_id.uuid);
+        if (event.status < 0) return;
         event.kind = EV_SERVICE; event.conn = p->search_res.conn_id;
         event.handle = p->search_res.start_handle; event.end = p->search_res.end_handle;
         break;
@@ -209,8 +191,8 @@ static bool next_event(event_t *event, TickType_t deadline)
             continue;
         }
         if (event->kind == EV_SERVICE) {
-            s_service_start[event->status] = event->handle;
-            s_service_end[event->status] = event->end;
+            s_handles.start[event->status] = event->handle;
+            s_handles.end[event->status] = event->end;
             continue;
         }
         return true;
@@ -229,44 +211,41 @@ static bool wait_event(event_kind_t kind, uint16_t handle, uint32_t timeout, eve
 
 /* No shutter retries: a missing response has an unknown outcome. Reconnect
  * before another command so a late reply cannot acknowledge the next request. */
-typedef enum { EXCHANGE_FAILED, EXCHANGE_REPLIED, EXCHANGE_NO_REPLY } exchange_result_t;
-static exchange_result_t exchange(unsigned channel, const uint8_t *packet, uint32_t timeout)
+static gopro_exchange_result_t exchange(gopro_rx_t *rx, unsigned channel, const uint8_t *packet, uint32_t timeout)
 {
     /* All outgoing packets use the one-byte BLE length header. */
-    reset_rx();
-    if (!s_connected || esp_ble_gattc_write_char(s_interface, s_conn, s_write[channel],
+    rx->expected = rx->used = rx->sequence = 0;
+    if (!s_connected || esp_ble_gattc_write_char(s_interface, s_conn, s_handles.write[channel],
             packet[0] + 1, (uint8_t *)packet, ESP_GATT_WRITE_TYPE_RSP, ESP_GATT_AUTH_REQ_NONE) != ESP_OK)
         return EXCHANGE_FAILED;
     bool written = false, replied = false;
     event_t event;
     TickType_t deadline = xTaskGetTickCount() + pdMS_TO_TICKS(timeout);
     while (next_event(&event, deadline)) {
-        if (event.kind == EV_WRITE && event.handle == s_write[channel] && event.conn == s_conn) {
+        if (event.kind == EV_WRITE && event.handle == s_handles.write[channel] && event.conn == s_conn) {
             if (event.status != ESP_GATT_OK) return EXCHANGE_FAILED;
             written = true;
-        } else if (!replied && event.kind == EV_NOTIFY && event.handle == s_notify[channel] && event.conn == s_conn) {
-            int result = gopro_rx_feed(&s_rx, event.data, event.length);
+        } else if (!replied && event.kind == EV_NOTIFY && event.handle == s_handles.notify[channel] && event.conn == s_conn) {
+            int result = gopro_rx_feed(rx, event.data, event.length);
             if (result < 0) return EXCHANGE_FAILED;
-            if (result == 1 && gopro_reply_matches(packet[1], s_rx.data, s_rx.used))
+            if (result == 1 && gopro_reply_matches(packet[1], rx->data, rx->used))
                 replied = true;
         }
         if (written && replied) return EXCHANGE_REPLIED;
     }
-    return written && !replied && s_rx.used == 0 && s_connected && !atomic_load(&s_overflow)
+    return written && !replied && rx->used == 0 && s_connected && !atomic_load(&s_overflow)
         ? EXCHANGE_NO_REPLY : EXCHANGE_FAILED;
 }
 
-static bool keepalive(void)
+static bool wait_subscription(bool descriptor, uint16_t handle)
 {
-    if (exchange(1, s_keepalive, 3000) != EXCHANGE_REPLIED) return false;
-    if (gopro_keepalive_ok(s_rx.data, s_rx.used)) return true;
-    /* 0x5B is also documented as a dedicated command on the Setting UUID.
-     * Try that form once on explicit rejection, never after an ambiguous write. */
-    if (s_keepalive != gopro_extended.keepalive) return false;
-    s_keepalive = gopro_legacy.keepalive;
-    ESP_LOGW(TAG, "Extended keepalive rejected, trying command 0x5B");
-    return exchange(1, s_keepalive, 3000) == EXCHANGE_REPLIED &&
-           gopro_keepalive_ok(s_rx.data, s_rx.used);
+    event_t event;
+    return wait_event(descriptor ? EV_DESCRIPTOR : EV_NOTIFY_REGISTER, handle, 3000, &event);
+}
+
+static void pause_ms(unsigned ms)
+{
+    vTaskDelay(pdMS_TO_TICKS(ms));
 }
 
 static void load_profile(void)
@@ -300,8 +279,8 @@ static void disconnect_camera(void)
     s_connected = false;
     phase(CAMERA_PHASE_RECONNECTING);
     for (unsigned i = 0; i < 4; ++i) {
-        if (s_notify[i]) esp_ble_gattc_unregister_for_notify(s_interface, s_address, s_notify[i]);
-        s_notify[i] = s_write[i] = 0;
+        if (s_handles.notify[i]) esp_ble_gattc_unregister_for_notify(s_interface, s_address, s_handles.notify[i]);
+        s_handles.notify[i] = s_handles.write[i] = 0;
     }
     reset_rx();
 }
@@ -359,106 +338,25 @@ static bool connect_camera(void)
         phase(CAMERA_PHASE_PAIR_REJECTED);
         return false;
     }
-    memset(s_service_start, 0, sizeof(s_service_start));
-    memset(s_service_end, 0, sizeof(s_service_end));
+    memset(s_handles.start, 0, sizeof(s_handles.start));
+    memset(s_handles.end, 0, sizeof(s_handles.end));
     if (esp_ble_gattc_search_service(s_interface, s_conn, NULL) != ESP_OK ||
         !wait_event(EV_SEARCH_DONE, 0, 10000, &event)) return false;
-    if (!s_service_start[0] || !s_service_start[1]) {
-        phase(CAMERA_PHASE_GATT_MISMATCH); return false;
-    }
-    const uint16_t ids[] = {0x72, 0x74, 0x76, 0x91};
-    for (unsigned i = 0; i < 4; ++i) {
-        unsigned service = i == 3 ? 1 : 0;
-        for (unsigned response = 0; response < 2; ++response) {
-            esp_gattc_char_elem_t characteristic;
-            uint16_t count = 1;
-            esp_bt_uuid_t uuid = gp_uuid(ids[i] + response);
-            if (esp_ble_gattc_get_char_by_uuid(s_interface, s_conn, s_service_start[service],
-                    s_service_end[service], uuid, &characteristic, &count) != ESP_GATT_OK ||
-                count != 1 || !(characteristic.properties &
-                    (response ? ESP_GATT_CHAR_PROP_BIT_NOTIFY : ESP_GATT_CHAR_PROP_BIT_WRITE))) {
-                phase(CAMERA_PHASE_GATT_MISMATCH); return false;
-            }
-            if (response) s_notify[i] = characteristic.char_handle;
-            else s_write[i] = characteristic.char_handle;
-        }
-        if (esp_ble_gattc_register_for_notify(s_interface, s_address, s_notify[i]) != ESP_OK ||
-            !wait_event(EV_NOTIFY_REGISTER, s_notify[i], 3000, &event)) return false;
-        esp_gattc_descr_elem_t descriptor;
-        uint16_t count = 1;
-        esp_bt_uuid_t cccd = {.len = ESP_UUID_LEN_16, .uuid.uuid16 = ESP_GATT_UUID_CHAR_CLIENT_CONFIG};
-        uint8_t enable[] = {1, 0};
-        if (esp_ble_gattc_get_descr_by_char_handle(s_interface, s_conn, s_notify[i], cccd,
-                &descriptor, &count) != ESP_GATT_OK || count != 1 ||
-            esp_ble_gattc_write_char_descr(s_interface, s_conn, descriptor.handle, sizeof(enable),
-                enable, ESP_GATT_WRITE_TYPE_RSP, ESP_GATT_AUTH_REQ_NONE) != ESP_OK ||
-            !wait_event(EV_DESCRIPTOR, descriptor.handle, 3000, &event)) {
-            phase(CAMERA_PHASE_SUBSCRIBE_FAILED); return false;
-        }
-    }
-    return true;
+    camera_phase_t subscribed = gopro_subscribe(s_interface, s_conn, s_address, &s_handles, wait_subscription);
+    if (subscribed != CAMERA_PHASE_READY) phase(subscribed);
+    return subscribed == CAMERA_PHASE_READY;
 }
 
 static bool setup_camera(void)
 {
     phase(CAMERA_PHASE_WAITING_STATUS);
-    const uint8_t hardware[] = {1, GOPRO_CMD_HARDWARE_INFO};
-    bool ready = false;
-    for (unsigned attempt = 0; s_connected; ++attempt) {
-        if (exchange(0, hardware, 3000) != EXCHANGE_REPLIED) return false;
-        if (s_rx.data[1] == 0) { ready = true; break; }
-        unsigned wait_ms = gopro_hardware_retry_ms(attempt);
-        if (!wait_ms) break;
-        vTaskDelay(pdMS_TO_TICKS(wait_ms));
-    }
-    if (!ready) return false;
-    bool legacy = gopro_legacy_model(s_rx.data, s_rx.used);
-    /* Open GoPro API version, then third-party client identification. */
-    const uint8_t version[] = {1, GOPRO_CMD_API_VERSION};
-    const uint8_t identify[] = {1, GOPRO_CMD_IDENTIFY};
-    if (exchange(0, version, 3000) != EXCHANGE_REPLIED ||
-        !gopro_api_version_supported(s_rx.data, s_rx.used)) {
-        ESP_LOGW(TAG, "Camera did not confirm Open GoPro API 2.0");
-        return false;
-    }
-    exchange_result_t identified = exchange(0, identify, 3000);
-    /* Official SDK tolerates cameras that never answer client identification.
-     * Only a completed GATT write with no reply qualifies; errors still fail. */
-    if (identified == EXCHANGE_FAILED ||
-        (identified == EXCHANGE_REPLIED && s_rx.data[1] != 0)) return false;
-    if (identified == EXCHANGE_NO_REPLY) ESP_LOGI(TAG, "Client identification reply absent; continuing as official SDK does");
-    if (exchange(3, gopro_pairing_finish, 3000) != EXCHANGE_REPLIED || s_rx.used != 4 ||
-        memcmp(s_rx.data, (uint8_t[]){0x03, 0x81, 0x08, 0x01}, 4) != 0) return false;
-    /* RequestGetCameraCapabilities has an empty protobuf body. A silent
-     * legacy camera must still answer the normal status query before READY. */
-    bool wide = false;
-    if (!legacy) {
-        const uint8_t capabilities[] = {2, GOPRO_FEATURE_CAPABILITIES, GOPRO_GET_CAPABILITIES};
-        exchange_result_t result = exchange(2, capabilities, 1500);
-        if (result == EXCHANGE_FAILED || (result == EXCHANGE_REPLIED &&
-            !gopro_parse_capabilities(s_rx.data, s_rx.used, &wide))) return false;
-    }
-    const gopro_requests_t *selected = wide ? &gopro_extended : &gopro_legacy;
-    if (selected != s_requests) s_all_status = true;
-    s_requests = selected;
-    s_keepalive = selected->keepalive;
-    ESP_LOGI(TAG, "Open GoPro ID width: %u byte(s)", wide ? 2U : 1U);
-    return true;
+    return gopro_session_setup(&s_client, pause_ms);
 }
 
 static bool poll_status(bool first)
 {
     gopro_status_t status;
-    const uint8_t *basic = s_requests->basic_status;
-    exchange_result_t received = exchange(2, s_all_status ? s_requests->all_status : basic, 3000);
-    if (received != EXCHANGE_REPLIED || !gopro_parse_status(s_rx.data, s_rx.used, &status)) {
-        if (!s_all_status) return false;
-        s_all_status = false; /* Bounded fallback for oversized / unsupported optional replies. */
-        /* Reconnect after an ambiguous exchange so a late status cannot become a new reply. */
-        if (received != EXCHANGE_REPLIED) return false;
-        if (exchange(2, basic, 3000) != EXCHANGE_REPLIED ||
-            !gopro_parse_status(s_rx.data, s_rx.used, &status)) return false;
-    }
+    if (!gopro_session_status(&s_client, &status)) return false;
     /* Save once per connection after a valid status and before publishing READY.
      * A failed write must not make discovery follow a different camera. */
     bool failed = false;
@@ -489,9 +387,9 @@ static void poll_format(void)
 {
     if (!s_format_enabled) return;
     /* Read-only query; it cannot change camera presets. Never run during shutter confirmation. */
-    exchange_result_t result = exchange(2, s_requests->format, 1000);
+    gopro_exchange_result_t result = exchange(&s_client.rx, 2, s_client.requests->format, 1000);
     s_format_valid = result == EXCHANGE_REPLIED &&
-        gopro_parse_format(s_rx.data, s_rx.used, s_format);
+        gopro_parse_format(s_client.rx.data, s_client.rx.used, s_format);
     s_format_tick = xTaskGetTickCount();
     /* Unknown enum / non-video may become known later; missing responses disable until reconnect. */
     if (result != EXCHANGE_REPLIED) s_format_enabled = false;
@@ -541,7 +439,7 @@ static void worker(void *argument)
             paused = false;
             /* Keep the saved target and bond until the new session reports status. */
             s_remembered = false;
-            s_all_status = true;
+            s_client.all_status = true;
         }
         bool ready = connect_camera() && (discover || s_remembered || !picker_used()) &&
                      setup_camera() && poll_status(true);
@@ -569,14 +467,14 @@ static void worker(void *argument)
                         if (!s_tags_disabled && state.recording_valid && state.recording && !state.saving &&
                             !state.command_pending && state.phase == CAMERA_PHASE_READY) {
                             const uint8_t tag[] = {1, GOPRO_CMD_HILIGHT};
-                            exchange_result_t reply = exchange(0, tag, 1000);
+                            gopro_exchange_result_t reply = exchange(&s_client.rx, 0, tag, 1000);
                             if (reply == EXCHANGE_FAILED) break;
                             /* A lost tag ACK must not disconnect the camera before STOP.
                              * Ignore any late 0x18 and do not send more tags this session. */
                             if (reply == EXCHANGE_NO_REPLY) {
                                 s_tags_disabled = true;
                                 ESP_LOGW(TAG, "HiLight unconfirmed; tags disabled until reconnect");
-                            } else if (s_rx.data[1]) ESP_LOGW(TAG, "HiLight rejected: %u", s_rx.data[1]);
+                            } else if (s_client.rx.data[1]) ESP_LOGW(TAG, "HiLight rejected: %u", s_client.rx.data[1]);
                         }
                     } else if (!state.recording_valid || state.saving || state.phase != CAMERA_PHASE_READY ||
                                (target && !state.recording && camera_start_blocked(CAMERA_PROTOCOL_GOPRO, &state.snapshot))) {
@@ -584,14 +482,12 @@ static void worker(void *argument)
                     } else if (target == state.recording) {
                         finish_command(0);
                     } else {
-                        uint8_t shutter[] = {3, GOPRO_CMD_SHUTTER, 1, target ? 1 : 0};
                         portENTER_CRITICAL(&s_mux);
                         s_state.recording_valid = false;
                         portEXIT_CRITICAL(&s_mux);
-                        bool received = exchange(0, shutter, 3000) == EXCHANGE_REPLIED;
-                        int result = received ? s_rx.data[1] : -3;
+                        int result = gopro_session_shutter(&s_client, target);
                         /* ACK never changes recording. Only a subsequent query can do so. */
-                        if (!received || !poll_status(false)) {
+                        if (result == -3 || !poll_status(false)) {
                             phase(CAMERA_PHASE_RECONNECTING);
                             finish_command(result ? result : -3);
                             break;
@@ -606,7 +502,7 @@ static void worker(void *argument)
                                 break;
                             }
                             if ((int32_t)(deadline - xTaskGetTickCount()) <= 0) break;
-                            if (!keepalive()) break;
+                            if (!gopro_session_keepalive(&s_client)) break;
                             last_keepalive = xTaskGetTickCount();
                             vTaskDelay(pdMS_TO_TICKS(1000));
                             if (!poll_status(false)) break;
@@ -617,7 +513,7 @@ static void worker(void *argument)
                 }
                 if (atomic_load(&s_pair_requested)) break;
                 if (xTaskGetTickCount() - last_keepalive >= pdMS_TO_TICKS(2500)) {
-                    if (!keepalive()) break;
+                    if (!gopro_session_keepalive(&s_client)) break;
                     last_keepalive = xTaskGetTickCount();
                 }
                 poll_format();
@@ -646,6 +542,9 @@ failed:
 
 esp_err_t gopro_init(bool auto_wake)
 {
+    s_client.all_status = true;
+    s_client.requests = &gopro_legacy;
+    s_client.exchange = exchange;
     s_auto_wake = auto_wake;
     s_state = (camera_controller_state_t) {
         .protocol = CAMERA_PROTOCOL_GOPRO, .phase = CAMERA_PHASE_INITIALIZING,
@@ -662,13 +561,7 @@ esp_err_t gopro_init(bool auto_wake)
         (result = esp_bluedroid_enable()) != ESP_OK ||
         (result = esp_ble_gap_register_callback(gap_callback)) != ESP_OK ||
         (result = esp_ble_gattc_register_callback(gatt_callback)) != ESP_OK) return result;
-    uint8_t auth = ESP_LE_AUTH_BOND, io = ESP_IO_CAP_NONE, key_size = 16;
-    uint8_t keys = ESP_BLE_ENC_KEY_MASK | ESP_BLE_ID_KEY_MASK;
-    if ((result = esp_ble_gap_set_security_param(ESP_BLE_SM_AUTHEN_REQ_MODE, &auth, 1)) != ESP_OK ||
-        (result = esp_ble_gap_set_security_param(ESP_BLE_SM_IOCAP_MODE, &io, 1)) != ESP_OK ||
-        (result = esp_ble_gap_set_security_param(ESP_BLE_SM_MAX_KEY_SIZE, &key_size, 1)) != ESP_OK ||
-        (result = esp_ble_gap_set_security_param(ESP_BLE_SM_SET_INIT_KEY, &keys, 1)) != ESP_OK ||
-        (result = esp_ble_gap_set_security_param(ESP_BLE_SM_SET_RSP_KEY, &keys, 1)) != ESP_OK) return result;
+    if ((result = gopro_security()) != ESP_OK) return result;
     return esp_ble_gattc_app_register(1);
 }
 

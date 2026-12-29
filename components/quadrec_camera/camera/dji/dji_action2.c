@@ -37,7 +37,16 @@ static atomic_bool s_selected_session;
 static atomic_uint s_sequence = 0x0100;
 static uint8_t s_mac[ESP_BD_ADDR_LEN];
 static uint8_t s_address_type;
+#ifdef QUADREC_SELECTED_LINK
+static atomic_bool s_keepalive_active;
+static atomic_uint s_expected_status;
+static atomic_uint s_expected_pair;
+static void (*s_sample)(uint32_t);
+void dji_action2_observe(void (*sample)(uint32_t)) { s_sample = sample; }
+bool dji_action2_idle(void) { return !s_keepalive_active; }
+#else
 static TaskHandle_t s_keepalive_task;
+#endif
 static uint32_t s_official_heartbeat_replies;
 static atomic_uint s_polled_status_replies;
 static atomic_uchar s_polled_status_raw;
@@ -163,6 +172,19 @@ static uint32_t now_ms(void)
     return (uint32_t)(esp_timer_get_time() / 1000);
 }
 
+#ifdef QUADREC_SELECTED_LINK
+/* The selected-link worker accepts one reply to the latest poll. A delayed
+ * reply from before the shutter, even for this same camera, is not evidence. */
+static void query_status(void)
+{
+    const uint8_t query = 1;
+    uint16_t seq = (uint16_t)s_sequence++;
+    s_expected_status = 0x10000u | seq;
+    if (send_duml_with_sequence(1, seq, 0x20, 2, 0x70, &query, 1) != ESP_OK)
+        s_expected_status = 0;
+}
+#endif
+
 static action2_status_t read_status(void)
 {
     portENTER_CRITICAL(&s_status_mux);
@@ -173,6 +195,10 @@ static action2_status_t read_status(void)
 
 static void clear_status(void)
 {
+#ifdef QUADREC_SELECTED_LINK
+    s_expected_status = 0;
+    s_expected_pair = 0;
+#endif
     portENTER_CRITICAL(&s_status_mux);
     s_info = (action2_status_t){0};
     portEXIT_CRITICAL(&s_status_mux);
@@ -258,7 +284,6 @@ static void log_status(unsigned cycle)
 static void keepalive_task(void *argument)
 {
     static const uint8_t keepalive[] = {1, 1};
-    static const uint8_t status_query[] = {1};
     static const uint8_t battery_query[4] = {0};
     unsigned cycle = 0;
     uint32_t last_status = now_ms(), replies = s_polled_status_replies;
@@ -292,7 +317,12 @@ static void keepalive_task(void *argument)
             send_duml(0xf0, 0x40, 0, 0x2b, keepalive, sizeof(keepalive));
             send_duml(0x28, 0, 0, 0, NULL, 0);
         }
+#ifdef QUADREC_SELECTED_LINK
+        query_status();
+#else
+        static const uint8_t status_query[] = {1};
         send_duml(1, 0x20, 2, 0x70, status_query, sizeof(status_query));
+#endif
         if (cycle % 4 == 3) send_duml(5, 0x20, 0x0d, 2, battery_query, sizeof(battery_query));
         if (cycle % 4 == 0) poll_info(A2_MODE, false);
         if (cycle % 4 == 2 && read_status().mode == A2_VIDEO) poll_info(A2_FORMAT, false);
@@ -300,7 +330,11 @@ static void keepalive_task(void *argument)
         log_status(cycle++);
         vTaskDelay(pdMS_TO_TICKS(500));
     }
+#ifdef QUADREC_SELECTED_LINK
+    s_keepalive_active = false;
+#else
     s_keepalive_task = NULL;
+#endif
     vTaskDelete(NULL);
 }
 
@@ -312,10 +346,20 @@ static void pair_complete(void)
     s_stage = DJI_ACTION2_READY;
     if (!s_selected_session) remember_profile();
     s_profile_busy = false;
+#ifdef QUADREC_SELECTED_LINK
+    if (!atomic_exchange(&s_keepalive_active, true)) {
+        TaskHandle_t handle;
+        if (xTaskCreate(keepalive_task, "action2_keepalive", 4096, NULL, 4, &handle) != pdPASS) {
+            s_keepalive_active = false;
+            connect_logic_ble_disconnect();
+        }
+    }
+#else
     if (s_keepalive_task == NULL) {
         if (xTaskCreate(keepalive_task, "action2_keepalive", 4096, NULL, 4, &s_keepalive_task) != pdPASS)
             connect_logic_ble_disconnect();
     }
+#endif
 }
 
 static void disconnect_handler(void)
@@ -363,6 +407,11 @@ static void handle_frame(duml_frame_t frame)
             ESP_LOGI(TAG, "Official heartbeat probe reply: result=0x%02x", frame.payload[0]);
         }
     } else if (camera_reply && cmd == 0x0270 && frame.payload_length >= 6 && frame.payload[0] == 0) {
+#ifdef QUADREC_SELECTED_LINK
+        unsigned expected = 0x10000u | frame.sequence;
+        if (s_stage != DJI_ACTION2_READY ||
+            !atomic_compare_exchange_strong(&s_expected_status, &expected, 0)) return;
+#endif
         bool known = record_status_known(frame.payload[1]);
         if (known) {
             s_saving = frame.payload[1] == 0xc1;
@@ -381,14 +430,29 @@ static void handle_frame(duml_frame_t frame)
                      frame.payload[1], frame.payload[2], frame.payload[3],
                      frame.payload[4], frame.payload[5]);
         }
+#ifdef QUADREC_SELECTED_LINK
+        if (s_stage == DJI_ACTION2_READY && s_sample) s_sample(now_ms());
+#endif
     } else if (frame.flags == 0x40 && cmd == 0x0746 &&
                frame.payload_length >= 1 && frame.payload[0] == 0x01) {
-        send_duml_with_sequence(0x07, frame.sequence, 0xc0, 0x07, 0x46,
-                                frame.payload, 1);
+#ifdef QUADREC_SELECTED_LINK
+        if (s_stage != DJI_ACTION2_WAITING_APPROVAL || frame.sender != 7 ||
+            frame.receiver != s_sender || !s_expected_pair) return;
+        if (send_duml_with_sequence(0x07, frame.sequence, 0xc0, 0x07, 0x46, frame.payload, 1) != ESP_OK) return;
+        s_expected_pair = 0;
+#else
+        send_duml_with_sequence(0x07, frame.sequence, 0xc0, 0x07, 0x46, frame.payload, 1);
+#endif
         ESP_LOGI(TAG, "Pairing approved and acknowledged");
         pair_complete();
     } else if (reply && cmd == 0x0745 &&
                frame.payload_length >= 2 && frame.payload[1] == 0x01) {
+#ifdef QUADREC_SELECTED_LINK
+        if (s_stage != DJI_ACTION2_WAITING_APPROVAL || frame.sender != 7 ||
+            frame.receiver != s_sender || frame.payload[0] ||
+            s_expected_pair != (0x10000u | frame.sequence)) return;
+        s_expected_pair = 0;
+#endif
         ESP_LOGI(TAG, "Previously paired session accepted");
         pair_complete();
     } else if (camera_reply && cmd == 0x0202 && frame.payload_length &&
@@ -492,8 +556,15 @@ esp_err_t dji_action2_trigger_pairing(void)
     }
     vTaskDelay(pdMS_TO_TICKS(120));
     if (result == ESP_OK) {
+#ifdef QUADREC_SELECTED_LINK
+        uint16_t seq = (uint16_t)s_sequence++;
+        s_expected_pair = 0x10000u | seq;
+        s_stage = DJI_ACTION2_WAITING_APPROVAL;
+        result = send_duml_with_sequence(0x07, seq, 0x40, 0x07, 0x45, s_pair_request, sizeof(s_pair_request));
+#else
         s_stage = DJI_ACTION2_WAITING_APPROVAL;
         result = send_duml(0x07, 0x40, 0x07, 0x45, s_pair_request, sizeof(s_pair_request));
+#endif
     }
     if (result != ESP_OK) s_stage = DJI_ACTION2_REJECTED;
     ESP_LOGI(TAG, "Session pairing request: %s", esp_err_to_name(result));
@@ -614,6 +685,9 @@ esp_err_t dji_action2_set_recording(bool start, bool auto_video)
     s_record_command_sequence = (uint16_t)s_sequence++;
     s_record_command_tick = xTaskGetTickCount();
     s_record_pending = true;
+#ifdef QUADREC_SELECTED_LINK
+    s_expected_status = 0;
+#endif
     s_record_state_received = false;
     s_last_result = 0;
     esp_err_t result = send_duml_with_sequence(0x01, s_record_command_sequence,

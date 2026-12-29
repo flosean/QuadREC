@@ -89,7 +89,16 @@ static int ble_write_without_response(uint16_t conn, uint16_t handle, const uint
     return ESP_OK;
 }
 
+#include "../components/quadrec_camera/camera/dji/nano_session.c"
 #include "../main/camera/dji/dji_nano.c"
+#ifdef QUADREC_SELECTED_LINK
+static unsigned samples;
+static void on_status(uint32_t ms)
+{
+    assert(ms == tick);
+    ++samples;
+}
+#endif
 
 static void frame(uint8_t src, uint16_t seq, uint8_t flags, uint16_t cmd, const uint8_t *p, size_t n)
 {
@@ -173,8 +182,8 @@ static void select_nano(void)
     const uint8_t stronger[6] = {99}, empty[] = {0};
     char report[300];
     assert(picker_begin(tick) && picker_report(report, sizeof(report), tick) > 0);
-    observe(stronger, 1, -30, empty, 1, 0);
-    observe(s_ble_profile.remote_bda, 1, -60, empty, 1, 0);
+    observe(stronger, 1, -30, empty, 1, 0, PICK_DJI);
+    observe(s_ble_profile.remote_bda, 1, -60, empty, 1, 0, PICK_DJI);
     scan_end(true);
     assert(picker_choose(pick.id, 1, tick));
     dji_nano_request_pairing();
@@ -204,12 +213,18 @@ int main(void)
     assert(!connected() && read_state().phase==CAMERA_PHASE_PAIR_REJECTED && saves==1);
     scenario=0;
     connect_logic_ble_connect(true);
-    reset_session(CAMERA_PHASE_SCANNING);
-    assert(open_session() && last_len==51 && last[5]==7 && last[9]==7 && last[10]==0x45);
+    nano_session_reset(CAMERA_PHASE_SCANNING, false);
+    assert(open_session(s_identifier) && last_len==51 && last[5]==7 && last[9]==7 && last[10]==0x45);
     assert(last[11]==32 && last[12]=='a' && last[43]=='b' && last[44]==4 && !memcmp(last+45,"2234",4));
     assert(read_state().phase==CAMERA_PHASE_VERIFYING && read_state().pairing_code==2234);
+#ifdef QUADREC_SELECTED_LINK
+    nano_session_observe(on_status);
+#endif
     push(0x81);
     const uint8_t yes=1, ok=0;
+#ifdef QUADREC_SELECTED_LINK
+    assert(!samples && nano_session_shutter(true, tick) != ESP_OK);
+#endif
     frame(7,127,0x40,0x0746,&yes,1);
     assert(!s.approved && !s.reply_approval && dji_nano_request_recording(true)==ESP_ERR_INVALID_STATE);
     paired(true);
@@ -261,6 +276,9 @@ int main(void)
     status[3]=0; status[57]=0; push(1);
     assert(!read_state().recording_valid && !read_state().snapshot.parameters_valid);
     status[4]=0; status[57]=5; push(1);
+#ifdef QUADREC_SELECTED_LINK
+    assert(samples && read_state().snapshot.photo_mode && !read_state().recording_valid);
+#endif
     assert(!read_state().recording_valid && dji_nano_request_recording(true)!=ESP_OK);
     status[4]=1; status[57]=1; status[10]=0; push(1);
     assert(read_state().snapshot.storage==1 && dji_nano_request_recording(true)!=ESP_OK);
@@ -305,6 +323,16 @@ int main(void)
         assert(!read_state().recording && !read_state().command_pending);
         assert(starts==3+i && stops==3+i);
     }
+#ifdef QUADREC_SELECTED_LINK
+    unsigned count = starts;
+    assert(nano_session_shutter(true, tick - 900) == ESP_OK);
+    tick += 120;
+    assert(service(tick,&ping,&setup) && !read_state().command_pending && starts == count);
+    count = samples;
+    nano_session_observe(NULL);
+    push(1);
+    assert(count == samples);
+#endif
     connect_logic_ble_disconnect();
     assert(!read_state().recording_valid && !read_state().snapshot.valid);
     puts("Nano session, pairing, reconnect during REC, DUML status, command guards and telemetry passed.");

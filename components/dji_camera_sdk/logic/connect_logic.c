@@ -69,7 +69,12 @@ static unsigned poll_interval_ms(unsigned elapsed_ms) {
 int connect_logic_ble_connect(bool is_reconnecting) {
     connect_state = BLE_SEARCHING;
 
+#ifdef QUADREC_SELECTED_LINK
+    /* A selected link installs its own decoder after discovery. */
+    ble_set_notify_callback(NULL);
+#else
     ble_set_notify_callback(receive_camera_notify_handler);
+#endif
     ble_set_state_callback(receive_camera_disconnect_handler);
 
     esp_err_t ret = ble_start_scanning_and_connect(is_reconnecting);
@@ -81,6 +86,9 @@ int connect_logic_ble_connect(bool is_reconnecting) {
 
     ESP_LOGI(TAG, "Waiting up to 30s for BLE to connect...");
     for (unsigned ms = 0; ms < 30000 && !s_ble_profile.connection_status.is_connected; ms += poll_interval_ms(ms)) {
+#ifdef QUADREC_SELECTED_LINK
+        if (ble_selected_cancelled()) break;
+#endif
         if (ble_connect_attempt_finished()) {
             ESP_LOGI(TAG, "Scan/open finished without connection; retry promptly");
             connect_state = BLE_INIT_COMPLETE;
@@ -102,6 +110,9 @@ int connect_logic_ble_connect(bool is_reconnecting) {
     ESP_LOGI(TAG, "Waiting up to 30s for characteristic handles discovery...");
     bool handles_found = false;
     for (unsigned ms = 0; ms < 30000; ms += poll_interval_ms(ms)) {
+#ifdef QUADREC_SELECTED_LINK
+        if (ble_selected_cancelled()) break;
+#endif
         if (!s_ble_profile.connection_status.is_connected) {
             ESP_LOGW(TAG, "Link lost during service discovery; retry immediately");
             connect_state = BLE_INIT_COMPLETE;

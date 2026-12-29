@@ -22,6 +22,14 @@ static TickType_t s_snapshot_tick;
 static TickType_t s_parameters_tick;
 static uint32_t s_status_generation;
 static uint8_t s_mode;
+#ifdef QUADREC_SELECTED_LINK
+static void (*s_observe)(const camera_snapshot_t *);
+
+void dji_rs_sdk_observe(void (*observe)(const camera_snapshot_t *))
+{
+    s_observe = observe;
+}
+#endif
 
 static const char *resolution_name(uint8_t resolution)
 {
@@ -107,6 +115,19 @@ static void camera_status_callback(void *data)
         s_snapshot.remain_capacity_valid = status->remain_capacity != UINT32_MAX;
         s_snapshot.mode_valid = mode != &unknown_mode;
         s_snapshot.video_mode = video;
+#ifdef QUADREC_SELECTED_LINK
+        s_snapshot.photo_mode = (status->camera_mode == CAMERA_MODE_PHOTO ||
+                                 status->camera_mode == CAMERA_MODE_PANORAMIC_PHOTO_360) &&
+                                status->power_mode == 0 &&
+                                (status->camera_status == CAMERA_STATUS_SCREEN_OFF ||
+                                 status->camera_status == CAMERA_STATUS_LIVE_STREAMING);
+        /* During a QS preview the next mode's capabilities are not live.
+         * Preserve a confirmed running recording so STOP stays available. */
+        if (status->camera_mode_next_flag != status->camera_mode && !s_snapshot.recording) {
+            s_snapshot.recording_valid = s_snapshot.photo_mode = false;
+            s_snapshot.record_time_valid = false;
+        }
+#endif
         s_snapshot.temperature_valid = status->temp_over <= 3;
         s_snapshot.temperature = status->temp_over;
         /* 1D06 follows a mode change. Periodic 1D02 must not erase it or
@@ -119,7 +140,15 @@ static void camera_status_callback(void *data)
             strcpy(s_snapshot.mode, mode->name);
             strcpy(s_snapshot.parameters, parameters);
         }
+#ifdef QUADREC_SELECTED_LINK
+        const camera_snapshot_t fresh = s_snapshot;
+#endif
         portEXIT_CRITICAL(&s_snapshot_mux);
+#ifdef QUADREC_SELECTED_LINK
+        /* Only a decoded periodic status can refresh the Remote's timer.
+         * 1D06, a command ACK and repeated reads must not keep it alive. */
+        if (s_observe) s_observe(&fresh);
+#endif
     }
 }
 
@@ -189,7 +218,11 @@ bool dji_rs_sdk_resubscribe(void)
            subscript_camera_status(PUSH_MODE_PERIODIC_WITH_STATE_CHANGE, PUSH_FREQ_2HZ) == 0;
 }
 
+#ifdef QUADREC_SELECTED_LINK
+int dji_rs_sdk_submit(bool recording)
+#else
 int dji_rs_sdk_set_recording(bool recording)
+#endif
 {
     camera_snapshot_t snapshot;
     dji_rs_sdk_get_snapshot(&snapshot);
@@ -200,6 +233,10 @@ int dji_rs_sdk_set_recording(bool recording)
     s_snapshot.recording_valid = false;
     portEXIT_CRITICAL(&s_snapshot_mux);
     int result = command_logic_set_recording(recording);
+#ifdef QUADREC_SELECTED_LINK
+    /* Remote consumes the next periodic status on its control task. */
+    return result;
+#else
     portENTER_CRITICAL(&s_snapshot_mux);
     uint32_t generation = s_status_generation;
     s_snapshot.recording_valid = false;
@@ -221,6 +258,7 @@ int dji_rs_sdk_set_recording(bool recording)
     s_snapshot.recording_valid = false;
     portEXIT_CRITICAL(&s_snapshot_mux);
     return -3;
+#endif
 }
 
 void dji_rs_sdk_get_snapshot(camera_snapshot_t *snapshot)
@@ -237,6 +275,7 @@ void dji_rs_sdk_get_snapshot(camera_snapshot_t *snapshot)
     if (connect_logic_get_state() != PROTOCOL_CONNECTED) snapshot->valid = false;
     if (!snapshot->valid) {
         snapshot->recording_valid = snapshot->mode_valid = snapshot->preset_valid = false;
+        snapshot->photo_mode = false;
         snapshot->eis[0] = 0;
         snapshot->power_on = snapshot->sleeping = snapshot->pre_recording = false;
         snapshot->record_time_valid = snapshot->remain_time_valid = false;

@@ -1,7 +1,7 @@
-#include "camera_telemetry.h"
+#include "camera_metrics.h"
 
-void camera_telemetry_apply(camera_telemetry_t *m, uint32_t now,
-                            const rr_settings_t *settings, camera_controller_state_t *s)
+void camera_metrics_apply(camera_telemetry_t *m, uint32_t now,
+                          const camera_policy_t *settings, camera_controller_state_t *s)
 {
     bool ready = s->phase == CAMERA_PHASE_READY && !settings->link_paused;
     bool fresh = ready && s->recording_valid;

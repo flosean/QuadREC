@@ -113,7 +113,7 @@ On the [hosted page](https://flosean.github.io/QuadREC/), connect through the fl
 
 If the speed check fails before writing, the page waits for the module to return to 115200 and confirms communication before continuing. If an update is interrupted, keep power connected until the result is known. After checking the installed version, you can power-cycle both boards and select **Use standard USB updates** under **Wiring and reconnection help** on the hosted site or **First installation or reconnecting?** offline before connecting again.
 
-If the hosted page still shows an earlier version after a release, check [the latest GitHub release](https://github.com/flosean/QuadREC/releases/latest). For an existing dual-slot installation, download the matching board's **update ZIP**, verify it against `SHA256SUMS.txt` and use the local update steps below. For a blank board or a migration from 1.0, follow the [USB installation guide](../../docs/build-and-flash.md#release-packages).
+If the hosted page still shows an earlier version, check the Flight tag in the [approved releases](../../config/releases.json) and open the matching [GitHub release](https://github.com/flosean/QuadREC/releases). For an existing dual-slot installation, download the matching board's **update ZIP**, verify it against `SHA256SUMS.txt` and use the local update steps below. For a blank board or a migration from 1.0, follow the [USB installation guide](../../docs/build-and-flash.md#release-packages).
 
 The offline configurator and module hotspot also accept a local update ZIP. You can [build one for your board](../../docs/passthrough.md#update-packages) with `rotorrec_manager.py pack`. Use a trusted package. The integrity checks cannot identify its publisher.
 

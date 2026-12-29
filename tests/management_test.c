@@ -256,7 +256,7 @@ static void picker_tests(void)
     command(RR_SCAN); assert(transact() == ESP_OK);
     command(RR_NEARBY); assert(transact() == ESP_OK);
     const uint8_t address[6] = {1,2,3,4,5,6}, empty[] = {0};
-    observe(address, 1, -44, empty, 1, 0);
+    observe(address, 1, -44, empty, 1, 0, PICK_DJI);
     scan_end(true);
     command(RR_NEARBY);
     assert(transact() == ESP_OK && strstr((char *)s_reply.payload+4, "01:02:03:04:05:06"));
@@ -264,7 +264,7 @@ static void picker_tests(void)
     command(RR_CANCEL_SCAN); assert(transact() == ESP_OK && !picker_busy() && !pairs);
     command(RR_SCAN); assert(transact() == ESP_OK);
     command(RR_NEARBY); assert(transact() == ESP_OK);
-    observe(address, 1, -44, empty, 1, 0);
+    observe(address, 1, -44, empty, 1, 0, PICK_DJI);
     scan_end(true);
     command(RR_CHOOSE); assert(transact() == ESP_ERR_INVALID_SIZE);
     command(RR_CHOOSE); request.length = 5; rr_put32(request.payload, pick.id-1); request.payload[4] = 0;

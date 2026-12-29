@@ -11,6 +11,8 @@ function New-RotorRecTestCommand([string]$Name, [string]$Options) {
 }
 
 $all = $Suite -eq 'all'
+$camera = '../components/quadrec_camera/camera'
+$camIncludes = "/I../components/quadrec_camera /I$camera /I$camera/dji /I$camera/gopro"
 $common = '/D_CRT_SECURE_NO_WARNINGS /I../main'
 $control = "$common ../main/betaflight/bf_control.c ../main/management/settings.c"
 $commands = @(
@@ -19,27 +21,28 @@ $commands = @(
         New-RotorRecTestCommand betaflight "$feedback ../main/betaflight/msp_v2.c ../main/betaflight/osd_messages.c"
         New-RotorRecTestCommand uart_direction "$control /I../tests ../main/betaflight/msp_v2.c ../main/betaflight/osd_messages.c ../main/management/protocol.c"
         New-RotorRecTestCommand dashboard "$common /I../main/camera /I../tests/ui"
-        New-RotorRecTestCommand recording_feedback "$feedback ../main/camera/recording_feedback.c"
+        New-RotorRecTestCommand recording_feedback "$feedback $camera/recording_feedback.c"
         New-RotorRecTestCommand recording_automation $control
-        New-RotorRecTestCommand camera_telemetry "$feedback ../main/camera/camera_telemetry.c"
+        New-RotorRecTestCommand camera_telemetry "$feedback $camera/camera_metrics.c"
     }
     if ($all -or $Suite -eq 'gopro') {
-        New-RotorRecTestCommand gopro "$control ../main/camera/gopro/gopro_protocol.c"
+        New-RotorRecTestCommand gopro "$control $camera/gopro/gopro_protocol.c"
+        New-RotorRecTestCommand gopro_session "$common $camera/gopro/gopro_protocol.c $camera/gopro/gopro_session.c"
     }
     if ($all -or $Suite -eq 'dji') {
         $sdk = '../components/dji_camera_sdk'
         $dji = "/utf-8 /I../tests /I$sdk/protocol /I$sdk/logic"
-        $duml = '../main/camera/dji/dji_duml.c'
+        $duml = "$camera/dji/dji_duml.c"
         New-RotorRecTestCommand dji_rs_sdk "$common /I../main/camera $dji"
         New-RotorRecTestCommand dji_duml "/utf-8 /I../main $duml"
         New-RotorRecTestCommand dji_scan '/utf-8'
         New-RotorRecTestCommand dji_wake '/utf-8 /experimental:c11atomics'
         New-RotorRecTestCommand camera_picker '/utf-8'
-        New-RotorRecTestCommand dji_action2 "$common /utf-8 /experimental:c11atomics /I../main/camera /I../tests /I$sdk/logic $duml ../main/camera/dji/dji_action2_status.c"
+        New-RotorRecTestCommand dji_action2 "$common /utf-8 /experimental:c11atomics /I../main/camera /I../tests /I$sdk/logic $duml $camera/dji/dji_action2_status.c"
         New-RotorRecTestCommand dji_nano "$common /utf-8 /I$sdk/ble /I../main/camera /I../tests /I$sdk/logic $duml"
         New-RotorRecTestCommand dji_connect "$dji /experimental:c11atomics"
         New-RotorRecTestCommand dji_wire "$dji /experimental:c11atomics /I$sdk/utils/crc /I$sdk/data $sdk/protocol/dji_protocol_parser.c $sdk/utils/crc/custom_crc16.c $sdk/utils/crc/custom_crc32.c"
-        New-RotorRecTestCommand camera_controller "/utf-8 /experimental:c11atomics /I../main /I../tests /I$sdk/logic ../main/camera/recording_feedback.c ../main/camera/camera_telemetry.c /I$sdk/ble"
+        New-RotorRecTestCommand camera_controller "/utf-8 /experimental:c11atomics /I../main /I../tests /I$sdk/logic $camera/recording_feedback.c $camera/camera_metrics.c /I$sdk/ble"
     }
     if ($all -or $Suite -eq 'management') {
         $management = "$common /I../tests"
@@ -56,7 +59,7 @@ New-Item -ItemType Directory -Path $build -Force | Out-Null
 Push-Location -LiteralPath $build
 try {
     # One isolated MSVC environment. Stop on the first failed compile or test.
-    $native = 'call "{0}" >nul && {1}' -f $vcvars, ($commands -join ' && ')
+    $native = 'call "{0}" >nul && set "CL={1}" && {2}' -f $vcvars, $camIncludes, ($commands -join ' && ')
     & cmd.exe /d /s /c $native
     if ($LASTEXITCODE -ne 0) { throw "Native tests failed: $LASTEXITCODE" }
     if ($all -or $Suite -eq 'management') {

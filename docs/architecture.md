@@ -1,6 +1,21 @@
 # Architecture
 
-## Design principles
+## Product boundaries
+
+The root project builds QuadREC Flight. Its four ESP32-C3/C6 board profiles keep the original product IDs, management protocol and flash layouts. The separate ESP32-S3 Remote project lives under `apps/remote`.
+
+[`components/quadrec_camera`](../components/quadrec_camera) contains the common data types, recording results, telemetry, Action 2 and Nano sessions, DUML framing, DJI R SDK adapter and GoPro codec, session and GATT discovery. Application code supplies policy such as warning thresholds and automatic video mode. This component has no dependency on either display, Betaflight or the management server.
+
+## Remote design
+
+[QuadREC Remote](remote.md) builds from [apps/remote](../apps/remote). Its S3 target defines `QUADREC_SELECTED_LINK` for its application and both camera components. Flight retains its own adapter selection and reconnect policy. Each project owns its version, board settings, partition layout, dependency lock and build directory.
+
+- The control task owns the camera list, touch gestures, REC intent and active session. It sends immutable requests to a BLE worker. A single Bluedroid client routes events for the selected peer. The link must drain before another peer can open.
+- The display task owns LVGL and I²C. It presents complete scene snapshots and sends touch coordinates tagged with the displayed revision. The physical REC path can run while the display is asleep.
+- The native simulator uses the same control state, input, scene, LVGL renderer and fonts. Its peer list, camera settings, time and radio events come from [simulation.c](../apps/remote/simulator/simulation.c).
+- The release configuration selects Flight and Remote separately. The current site serves Flight alone. See [the installer guide](../tools/web-installer/README.md).
+
+## Flight design
 
 The application uses one shared camera control interface and separate protocol adapters. Each board image contains all adapters. NVS selects Action 2 (default), DJI R SDK, GoPro or Osmo Nano at startup. Only the selected adapter initializes BLE. Switching requires an ESP restart.
 
@@ -46,7 +61,7 @@ C3 builds exclude display dependencies. The C3-Zero wrapper delegates to the `c3
 - GoPro and Nano each have a dedicated worker. Action 2 and R SDK initialize only their own selected session and callbacks.
 - The controller, BOOT, Betaflight and dashboard use `camera_can_request_recording` for basic readiness. Each adapter still enforces its own mode and command guards. The dashboard and OSD share the same alert priority.
 
-### `main/camera/gopro/*`
+### `main/camera/gopro/gopro.c` and [GoPro protocol](../components/quadrec_camera/camera/gopro/gopro_protocol.c)
 
 - Uses ESP-IDF Bluedroid directly; no DJI transport or pairing frames are reused.
 - BLE callbacks copy events into a bounded queue. A single worker owns discovery, subscriptions, ordered request/response transactions, polling and reconnection. Queue overflow invalidates the session.
@@ -56,25 +71,25 @@ C3 builds exclude display dependencies. The C3-Zero wrapper delegates to the `c3
 - Selects [one-byte or two-byte IDs](gopro.md#automatic-id-width-selection) from camera capabilities. The GENERAL group requires an explicit video, looping or slo-mo flatmode. Stale status blocks the shutter.
 - Saves the selected camera in a separate NVS namespace. Long BOOT hold clears that profile and its bond before discovery. Normal reconnection retains bonding and restores notifications.
 
-### `main/camera/dji/dji_rs_sdk.*`
+### `components/quadrec_camera/camera/dji/dji_rs_sdk.*`
 
-- Wraps public R SDK pairing, status subscription, and recording control. Remembered connections use verify_mode=0; a recording ACK is followed by fresh actual-state confirmation.
+- Wraps public R SDK pairing, status subscription and recording control. Remembered connections use verify_mode=0. Flight waits for confirmation in the command worker. Remote passes periodic 1D02 reports to the control task after approval, version check and subscription.
 - Unknown/photo/pre-record/playback states block shutter requests. Snapshot freshness and recording validity are separate, so valid battery telemetry remains available.
 - BLE disconnect callbacks only invalidate the session. The controller worker reconnects saved targets and repeats protocol setup; failed approval/setup requires manual pairing. BOOT and USER share the asynchronous recording request.
 - Converts DJI enums and frames to the shared `camera_snapshot_t`.
 - A stale R SDK snapshot puts the public camera state into Waiting for status. The worker [retries the subscription](camera-settings.md#wake-results-and-status-recovery) under the same command and picker locks used by pairing. It checks the saved address and type before touching the radio. Subscription writes never count as fresh reports.
 - Does not process Action 2 legacy frames.
 
-### `main/camera/dji/dji_action2.*`
+### `components/quadrec_camera/camera/dji/dji_action2.*`
 
 - Owns legacy pairing, session wake, keepalive, recording control, and acknowledgement frames.
 - Saves and restores the NVS profile.
 - Handles notifications and recording command confirmation.
-- Uses `02/70` to confirm recording. The [Action 2 status decoder](../main/camera/dji/dji_action2_status.c) checks reply sequence and freshness for mode, video format and storage. Battery readings come from `0D/02`.
+- Uses `02/70` to confirm recording. The [Action 2 status decoder](../components/quadrec_camera/camera/dji/dji_action2_status.c) checks reply sequence and freshness for mode, video format and storage. Battery readings come from `0D/02`.
 
-### `main/camera/dji/dji_nano.*`
+### `main/camera/dji/dji_nano.*` and [Nano session](../components/quadrec_camera/camera/dji/nano_session.c)
 
-- The [Nano worker](osmo-nano.md) owns discovery, explicit approval, paced DUML writes, keepalive and recovery. The BLE callback reassembles FFF4 notifications and publishes status under a lock.
+- The [Flight worker](osmo-nano.md) owns discovery, persistent identity and recovery. The shared session handles explicit approval, paced DUML writes, keepalive and reassembly of FFF4 notifications. Remote supplies its own worker and identity store.
 - A fresh, connected 02/80 push matching normal video enables control. The adapter uses a separate NVS identifier and saves the peer after approval and a full status push. The worker rechecks the requested target before writing.
 
 ### `main/betaflight/*`
@@ -119,11 +134,11 @@ The board's ST7789 and LVGL port, including the rotated 34-pixel offset, 320x20 
 - Platform code contains no camera protocols.
 - Action 2 and R SDK adapters do not include each other.
 - Betaflight depends only on shared camera state, used by both DJI and GoPro.
-- Third-party code stays in `components`; application behavior stays in `main`.
+- Shared camera code stays in `components`. Product behavior stays in `main` for Flight and `apps/remote/main` for Remote.
 
 ## Adding a camera
 
-Keep new protocol implementations behind the existing connect, explicit recording request and state-query interface. Each board image includes all four adapters. The manager saves the selected protocol in NVS and restarts the ESP. Automatic cross-brand discovery and simultaneous camera control are not implemented. See [camera settings](camera-settings.md) for user-facing controls.
+Keep new protocol implementations behind the existing connect, explicit recording request and state-query interface. Each Flight board image includes all four adapters. The Flight manager saves the selected protocol in NVS and restarts the ESP. Remote has a separate picker and explicitly selects one saved peer at a time. See [camera settings](camera-settings.md) for Flight controls and [Remote](remote.md) for the handheld test matrix.
 
 ## QuadREC compatibility with RotorREC
 

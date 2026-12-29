@@ -27,6 +27,9 @@
 #include "esp_err.h"
 #include "esp_gatt_defs.h"
 #include "esp_gattc_api.h"
+#ifdef QUADREC_SELECTED_LINK
+#include "esp_gap_ble_api.h"
+#endif
 
 typedef struct {
     atomic_bool is_connected; // Connection status
@@ -77,6 +80,23 @@ void ble_set_reconnect_target(const uint8_t address[ESP_BD_ADDR_LEN], uint8_t ad
 
 bool ble_connect_attempt_finished(void);
 bool ble_client_registered(void);
+#ifdef QUADREC_SELECTED_LINK
+/* Only the owner opens and closes links. A selected non-DJI protocol gets
+ * its own security and data events without replacing the stack callbacks. */
+typedef struct {
+    bool (*candidate)(const uint8_t *adv, size_t size);
+    void (*gap)(esp_gap_ble_cb_event_t event, esp_ble_gap_cb_param_t *p);
+    void (*gatt)(esp_gattc_cb_event_t event, esp_ble_gattc_cb_param_t *p);
+} ble_delegate_t;
+void ble_delegate_init(const ble_delegate_t *handler);
+void ble_delegate_enable(bool enable);
+/* No new target until open/cancel, all callbacks and the actual connection
+ * have drained. Cancellation never waits in the input or BLE callback. */
+bool ble_selected_idle(void);
+void ble_select_rs(bool enabled);
+void ble_selected_cancel(bool cancel);
+bool ble_selected_cancelled(void);
+#endif
 bool ble_reconnect_target_absent(void);
 
 esp_err_t ble_cancel_pending_connect(void);

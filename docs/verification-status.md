@@ -1,5 +1,7 @@
 # QuadREC verification status
 
+This page tracks Flight. The [Remote engineering results](remote.md#software-verification) and [first-board checklist](remote-bringup.zh-TW.md) are separate. No Flight result establishes handheld hardware compatibility.
+
 Updated 2026-12-29. [QuadREC 1.5.6](https://github.com/flosean/QuadREC/releases/tag/v1.5.6) adds compressed USB updates. Hardware verification is incomplete.
 
 ## 2026-12-29 Flight 1.5.6 USB OTA baseline
