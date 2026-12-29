@@ -15,10 +15,16 @@ export const updateBoards = [...boards,
 ];
 
 const stable = /^(0|[1-9]\d{0,5})\.(0|[1-9]\d{0,5})\.(0|[1-9]\d{0,5})$/;
+// Only strip known Flight suffixes from the installed version. The catalog
+// must stay stable, and unrecognized custom builds still need a local ZIP.
+const testSuffix = /-(?:(?:alpha|beta|test|rc)\.?[1-9]\d*|rc\.[1-9]\d*\.att\.[1-9]\d*|(?:idtest|a2diag)\.[1-9]\d*)$/;
 export function compareVersion(installed, latest) {
-  if (!stable.test(installed) || !stable.test(latest)) return null;
-  const a = installed.split('.').map(Number), b = latest.split('.').map(Number);
-  return Math.sign(a[0] - b[0] || a[1] - b[1] || a[2] - b[2]);
+  if (typeof installed !== 'string' || typeof latest !== 'string' || !stable.test(latest)) return null;
+  const base = installed.replace(testSuffix, '');
+  if (!stable.test(base)) return null;
+  const a = base.split('.').map(Number), b = latest.split('.').map(Number);
+  const difference = Math.sign(a[0] - b[0] || a[1] - b[1] || a[2] - b[2]);
+  return difference === 0 && base !== installed ? -1 : difference;
 }
 
 async function get(path, limit) {

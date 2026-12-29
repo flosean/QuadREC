@@ -39,8 +39,19 @@ test('only offer an upgrade to a newer stable release', () => {
   assert.equal(compareVersion('1.9.0', '1.10.0'), -1);
   assert.equal(compareVersion('2.0.0', '1.9.0'), 1);
   assert.equal(compareVersion('1.3.0', '1.3.0'), 0);
-  for (const v of ['1.1.0-dev', 'v1.0', '1.3.0-rc.1', '1.3.0+local', '../1.3.0'])
+  for (const v of ['1.1.0-dev', 'v1.0', '1.3.0+local', '../1.3.0', '1.3.0-custom',
+    '1.3.0-rc.', '1.3.0-rc.1.local', '1.3.0-rc.1.att.', '1.3.0-rc.01', '1.3.0-rc.1+local'])
     assert.equal(compareVersion(v, '1.3.0'), null);
+});
+
+test('installed Flight test builds upgrade to the matching or newer stable release only', () => {
+  for (const v of ['2.0.1-rc.1', '2.0.1-rc.7.att.2', '2.0.1-idtest.1', '2.0.1-beta.1',
+    '2.0.1-alpha.2', '2.0.1-test.1', '2.0.0-a2diag.4', '1.5.6-rc1'])
+    assert.equal(compareVersion(v, '2.0.1'), -1, v);
+  assert.equal(compareVersion('2.0.2-rc.1', '2.0.1'), 1);
+  assert.equal(compareVersion('2.10.0-rc.1', '2.9.0'), 1);
+  assert.equal(compareVersion('2.0.1-rc.1', '2.0.1-rc.2'), null);
+  assert.equal(compareVersion('2.0.1', '2.0.2-rc.1'), null);
 });
 
 test('unsupported chips, protected chips and wrong flash sizes cannot reach a write', async () => {
