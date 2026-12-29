@@ -1,5 +1,7 @@
 # QuadREC verification status
 
+This page tracks Flight. The [Remote engineering results](remote.md#software-verification) and [first-board checklist](remote-bringup.zh-TW.md) are separate. No Flight result establishes handheld hardware compatibility.
+
 Updated 2026-12-28. [QuadREC 1.5.5](https://github.com/flosean/QuadREC/releases/tag/v1.5.5) includes the Action 2 recording-capacity update. Hardware verification is incomplete.
 
 ## 2026-12-28 Release 1.5.5

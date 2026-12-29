@@ -43,7 +43,7 @@ Collect standby, 255 and 256 seconds, a longer recording, a manual stop while sa
 
 ## Protocol references
 
-The [Nano BLE adapter](../main/camera/dji/dji_nano.c) uses the shared [DUML framing and CRC code](../components/quadrec_camera/camera/dji/dji_duml.c). Nano was absent from the [DJI R SDK model table](https://github.com/dji-sdk/Osmo-GPS-Controller-Demo/blob/main/docs/protocol_data_segment.md) reviewed for this implementation.
+The [Flight adapter](../main/camera/dji/dji_nano.c) and Remote use the same [Nano session](../components/quadrec_camera/camera/dji/nano_session.c) and [DUML framing and CRC code](../components/quadrec_camera/camera/dji/dji_duml.c). Nano was absent from the [DJI R SDK model table](https://github.com/dji-sdk/Osmo-GPS-Controller-Demo/blob/main/docs/protocol_data_segment.md) reviewed for this implementation.
 
 - [GarminOsmoNano's advertisement parser](https://github.com/Gnzlt/GarminOsmoNano/blob/8369691f558020d236f7d6cd0ffa7a91612362bc/source/duml/Nano.mc#L186-L209) identifies awake legacy model `0x0019` and product code `222`. The product-code layout has no confirmed power-state field. QuadREC still requires pairing and valid video status.
 - [Osmosis](https://github.com/KonradIT/osmosis/blob/main/MEDIA_PROTOCOL.md) documents subscriptions to FFF4 and FFF5, the FFF4 enable write, pairing, heartbeats, status and battery messages. [GarminOsmoNano's BLE implementation](https://github.com/Gnzlt/GarminOsmoNano/blob/8369691f558020d236f7d6cd0ffa7a91612362bc/source/ble/BleLink.mc#L602-L608) distinguishes incoming FFF4 frames from FFF5 writes.
