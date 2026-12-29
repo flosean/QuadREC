@@ -524,7 +524,10 @@ async function connect() {
       if (error.name === 'NotFoundError') return result(viaTTL() ? 'No port selected. Choose your USB–TTL adapter.' : 'No port selected. Choose the flight controller USB port when ready.');
       throw error;
     }
-    transport = new SerialTransport(port); transport.standardOnly = viaTTL() || $('standard-ota').checked;
+    transport = new SerialTransport(port);
+    // A direct adapter can change speed without Betaflight line coding.
+    transport.dynamicBaud = viaTTL();
+    transport.standardOnly = !viaTTL() && $('standard-ota').checked;
     await transport.open();
     if (!viaTTL() && !$('direct').checked) await enterPassthrough(transport, $('uart').value, log);
   }
@@ -552,7 +555,7 @@ function setExpertMode() {
     $('connection-description').textContent = 'For settings and updates, start QuadREC normally with BOOT released. Select the adapter’s serial port.';
     $('connect').textContent = 'Connect to board';
     $('pin-host').textContent = 'USB–TTL adapter';
-    $('speed-hint').textContent = 'USB–TTL updates run at 115200 baud.';
+    $('speed-hint').textContent = 'USB–TTL updates use compression and up to 921600 baud when supported. Setup and restart verification use 115200 baud.';
     $('maintenance-notice').textContent = 'Disconnect the FC and flight battery before wiring. Use 3.3 V logic and a separate regulated board supply. Leave adapter VCC, DTR and RTS disconnected.';
   } else {
     for (const [id, nodes] of fcLabels) $(id).replaceChildren(...nodes);

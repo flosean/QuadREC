@@ -19,7 +19,7 @@
       <p>To find the AUX channel or position the messages, disconnect and power-cycle the FC, then open <a href="bf-setup.html">Betaflight AUX and OSD setup</a>. Check the result in your goggles.</p>
     </details>
     <details><summary>Expert mode · Direct USB–TTL connection</summary>
-      <p>Disconnect the FC and flight battery. Open <a href="./?transport=ttl">Expert mode</a> and follow the 3.3 V adapter wiring for your board. Start with BOOT released and select <strong>Connect to board</strong> for settings and firmware updates at 115200 baud.</p>
+      <p>Disconnect the FC and flight battery. Open <a href="./?transport=ttl">Expert mode</a> and follow the 3.3 V adapter wiring for your board. Start with BOOT released and select <strong>Connect to board</strong>. Updates in <strong>Tools</strong> use compression and up to 921600 baud when supported. The adapter returns to 115200 for restart verification.</p>
       <p>For first installation or recovery, select <a href="install.html?transport=ttl">Flash blank board</a>. Choose the printed model and adapter. Keep the adapter plugged in. Hold BOOT while powering up the board or tapping RESET, then release BOOT. The installer tests 921600 baud and falls back to 115200 if necessary. After verification, power off and switch back to the setup pins.</p>
     </details>
     <details><summary>Firmware updates and Mini R5</summary>

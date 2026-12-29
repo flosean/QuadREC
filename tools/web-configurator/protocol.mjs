@@ -393,7 +393,7 @@ export class Client {
     }
   }
   async negotiateSpeed() {
-    // Only a confirmed variable-rate Betaflight session may change line coding.
+    // Direct USB–TTL or a Betaflight session with confirmed variable line coding.
     if (!this.port.dynamicBaud) return false;
     await this.request(CMD.OTA_BAUD, u32(OTA_BAUD), 1000, 1);
     let probing = false;

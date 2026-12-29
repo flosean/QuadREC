@@ -633,26 +633,39 @@ try {
   check(requests.at(-1) === CMD.EXIT && !$('connect').disabled, 'disconnect sends EXIT and releases port');
   if (!wifiTest) {
     $('uart').value = '';
+    $('standard-ota').checked = true; // The FC-only override must not leak into Expert mode.
     $('expert').click();
     check($('uart').disabled && $('uart').closest('label').hidden && !$('ttl-wiring').hidden &&
       !$('direct').checked && $('direct').disabled, 'Expert mode isolates TTL from FC passthrough');
-    const before = requests.length;
+    const before = requests.length, beforePicks = picks, beforeRates = rates.length;
     await click('connect');
     check(requests[before] === CMD.HELLO && $('expert-switch').hidden && $('expert').disabled && !$('disconnect').disabled &&
       $('port-name').textContent.includes('TTL'), 'direct setup sends HELLO without CLI or UART selection');
     await navigate('tools');
     $('firmware-section').open = true;
     await selectFile(file);
+    check($('speed-hint').textContent.includes('921600'), 'TTL update hint describes the negotiated rate');
+    state.fast_ota = 1;
     await click('flash');
     const ttlRequests = requests.slice(before);
-    check(committed && ttlRequests.includes(CMD.BEGIN) && !ttlRequests.includes(CMD.OTA_BAUD) &&
-      $('progress-text').textContent.includes('115200 baud') && $('result').textContent.includes('fingerprint') &&
-      !$('result').textContent.includes('flight controller'), 'TTL verifies the update after restart at fixed 115200');
+    check(committed && ttlRequests.includes(CMD.OTA_BAUD) && ttlRequests.includes(CMD.OTA_PROBE) &&
+      ttlRequests.indexOf(CMD.OTA_PROBE) < ttlRequests.indexOf(CMD.Z_BEGIN) && ttlRequests.includes(CMD.Z_LAST) &&
+      !ttlRequests.includes(CMD.BEGIN) && picks === beforePicks + 1 &&
+      rates.slice(beforeRates).join() === '115200,921600,115200' &&
+      $('progress-text').textContent.includes('921600 baud · Compressed') && $('result').textContent.includes('fingerprint') &&
+      !$('result').textContent.includes('flight controller'), 'TTL probes 921600, transfers compressed data and verifies boot at 115200 on the same adapter');
+    delete state.fast_ota;
+    const legacyStart = requests.length;
+    await click('flash');
+    const legacy = requests.slice(legacyStart);
+    check(committed && legacy.includes(CMD.BEGIN) && !legacy.includes(CMD.OTA_BAUD) &&
+      !legacy.includes(CMD.Z_BEGIN) && $('progress-text').textContent.includes('115200 baud · Standard'),
+      'TTL stays at 115200 for older firmware without fast OTA');
     await navigate('connection');
     await click('disconnect');
     check(requests.at(-1) === CMD.EXIT && $('expert').checked, 'direct disconnect retains adapter mode');
     $('expert').click();
-    check(!$('uart').disabled && !$('uart').closest('label').hidden && $('ttl-wiring').hidden &&
+    check(!$('uart').disabled && !$('uart').closest('label').hidden && $('ttl-wiring').hidden && $('standard-ota').checked &&
       $('connect').textContent.includes('FC'), 'switch back restores FC mode');
   } else check($('expert').disabled && !$('expert-switch').offsetWidth, 'no adapter controls in Wi-Fi mode');
   if (wifiTest) {
