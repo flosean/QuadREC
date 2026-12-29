@@ -479,6 +479,69 @@ test('settings read only INFO before saving, then verify the full response after
   assert.equal(decodeSettings(value.settings_raw).led_percent, 8);
   assert.deepEqual(calls, [CMD.INFO, CMD.SETTINGS, CMD.REBOOT, CMD.HELLO, CMD.TELEMETRY, CMD.DIAGNOSTICS, CMD.OSD_LAYOUT]);
 });
+function ttlBoard(t, readyAt) {
+  let now = 0;
+  t.mock.method(performance, 'now', () => now);
+  const port = new Peripheral(), probes = [];
+  const write = port.write.bind(port);
+  port.write = async wire => {
+    const packet = new Parser().feed(wire)[0];
+    if (packet.command === CMD.HELLO) {
+      assert.equal(packet.sequence, 0);
+      if (probes.length) assert.deepEqual(wire, probes[0].wire);
+      probes.push({ now, wire });
+      if (now < readyAt) return;
+    }
+    await write(wire);
+  };
+  port.read = async ms => {
+    if (port.queue.length) return port.queue.shift();
+    now += ms;
+    return new Uint8Array();
+  };
+  return { client: new Client(port), probes, elapsed: () => now };
+}
+test('direct TTL sends immediately, retries a missed HELLO quickly and then advances the sequence', async t => {
+  const {client, probes, elapsed} = ttlBoard(t, 1);
+  const summary = await client.helloTTL();
+  assert.equal(summary.product, 'RotorREC');
+  assert.equal(probes.length, 2);
+  assert.equal(probes[0].now, 0);
+  assert.ok(elapsed() < 500);
+  assert.equal(client.sequence, 1);
+  await client.info();
+  assert.equal(client.sequence, 2);
+  await assert.rejects(client.helloTTL(), /new USB/);
+});
+test('direct TTL can outwait a previous 30 second session without changing the handshake', async t => {
+  const {client, elapsed} = ttlBoard(t, 30001);
+  const progress = [];
+  assert.equal((await client.helloTTL({progress: ms => progress.push(ms)})).protocol, 1);
+  assert.equal(progress.at(-1), elapsed());
+  assert.ok(elapsed() > 30000 && elapsed() < 32000);
+  assert.equal(client.uncertain, false);
+});
+test('silent TTL connection stops at its deadline and cannot send subsequent commands', async t => {
+  const {client, elapsed} = ttlBoard(t, Infinity);
+  await assert.rejects(client.helloTTL(), /No reply from QuadREC/);
+  assert.equal(elapsed(), 35000);
+  await assert.rejects(client.request(CMD.EXIT), /outcome is unknown/);
+});
+test('canceling the TTL wait prevents another probe', async t => {
+  const {client, probes} = ttlBoard(t, Infinity);
+  assert.equal(await client.helloTTL({cancelled: () => probes.length > 0}), null);
+  assert.equal(probes.length, 1);
+  assert.equal(client.sequence, 0);
+});
+test('direct TTL does not retry write failures or a rejected HELLO', async () => {
+  let attempts = 0;
+  const client = new Client({write() { attempts++; throw new TimeoutError('Serial write timed out.'); }});
+  await assert.rejects(client.helloTTL(), /Serial write/);
+  assert.equal(attempts, 1);
+  client.port = {write() { attempts++; }, read() { return encode(CMD.HELLO | 128, client.session, 0, u32(0x103)); }};
+  await assert.rejects(client.helloTTL(), /rejected command/);
+  assert.equal(attempts, 2);
+});
 test('lost boot HELLO backs off without repeating the write or changing session', async () => {
   const client = new Client({}), probes = [];
   client.request = async (command, payload, timeout, retries) => {

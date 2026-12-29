@@ -207,6 +207,10 @@ export class DeviceError extends Error {}
 // Probe at 0, 250, 500, 1000, 2000, 3000, 4000 and 5200 ms. The last
 // probe coincides with the original first retry, then normal timeouts resume.
 const bootProbeWindows = [250, 250, 500, 1000, 1000, 1000, 1200];
+// Vary the probe spacing while the UART is detecting its direction. Leave
+// several attempts after an abandoned management session expires at 30 s.
+const ttlProbeWindows = [350, 550, 750, 1150];
+const ttlConnectLimit = 35000;
 async function packBlocks(image, cancelled) {
   if (typeof CompressionStream !== 'function') return null;
   const blocks = [];
@@ -251,10 +255,34 @@ export class Client {
   async requestJson(command, timeout, retries) {
     return JSON.parse(decoder.decode(await this.request(command, undefined, timeout, retries)));
   }
+  async helloTTL({ cancelled = () => false, progress = () => {} } = {}) {
+    if (this.sequence !== 0 || this.uncertain) throw new Error('Start a new USB–TTL connection.');
+    const start = performance.now();
+    for (let probe = 0; !cancelled(); probe++) {
+      const elapsed = performance.now() - start;
+      if (elapsed >= ttlConnectLimit) {
+        this.uncertain = true;
+        throw new TimeoutError('No reply from QuadREC after 35 seconds. Close other serial tools and check the port, power and setup pins. Start with BOOT released. Use Flash blank board only for first installation or recovery.');
+      }
+      progress(elapsed, ttlConnectLimit);
+      const timeout = Math.min(ttlProbeWindows[probe] ?? 1300, ttlConnectLimit - elapsed);
+      try {
+        return await this.info(true, timeout, 1, { summaryOnly: true });
+      } catch (error) {
+        // Only replay an unanswered HELLO with the same session and sequence.
+        // A serial write timeout does not set uncertain and must propagate.
+        if (!(error instanceof TimeoutError) || !this.uncertain || this.sequence !== 0) throw error;
+        this.uncertain = false;
+      }
+    }
+    return null;
+  }
   async info(hello = false, timeout = 5000, retries = 3, { summaryOnly = false, helloTimeout = timeout } = {}) {
     const value = await this.requestJson(hello ? CMD.HELLO : CMD.INFO, hello ? helloTimeout : timeout, retries);
     if (value.product !== 'RotorREC' || value.protocol !== 1 || !Object.hasOwn(BOARDS, value.board)) throw new Error('Unsupported device or protocol.');
-    if (summaryOnly) return value;
+    return summaryOnly ? value : this.readDetails(value, timeout, retries);
+  }
+  async readDetails(value, timeout = 5000, retries = 3) {
     if (value.telemetry_version === 1) value.telemetry = await this.requestJson(CMD.TELEMETRY, timeout, retries);
     if (value.diag_v === 1) value.diagnostics = await this.requestJson(CMD.DIAGNOSTICS, timeout, retries);
     if (value.osd_layout_version === 1) {

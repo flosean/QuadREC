@@ -42,9 +42,10 @@
           <div class="connection-row">
             <label>QuadREC UART<select id="uart" name="uart" autocomplete="off" required aria-describedby="connection-hint"><option value="" selected disabled>Select UART</option></select></label>
             <button id="connect" class="primary">Select FC USB port</button>
+            <button id="cancel-connect" hidden>Cancel</button>
             <a id="ttl-install" href="install.html?transport=ttl" hidden>Flash blank board →</a>
           </div>
-          <p id="connection-hint" class="hint">Choose the UART wired to QuadREC. For TX3 and RX3, select UART3.</p>
+          <p id="connection-hint" class="hint" role="status">Choose the UART wired to QuadREC. For TX3 and RX3, select UART3.</p>
         </div>
         <div class="route wired">
           <span><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M2 4h20v13H2zM12 17v3m-5 1h10"/></svg>Computer</span>

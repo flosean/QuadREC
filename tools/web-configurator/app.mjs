@@ -475,7 +475,7 @@ function showInfo(value, populate) {
   renderControls();
 }
 async function closeConnection(sendExit = true) {
-  if (client && sendExit && !client.uncertain) { try { await client.request(CMD.EXIT, undefined, 300, 1); } catch {} }
+  if (client && sendExit && !client.uncertain && (!viaTTL() || client.sequence > 0)) { try { await client.request(CMD.EXIT, undefined, 300, 1); } catch {} }
   client = null; current = null;
   setCameraPanel(false);
   $('wiring').open = $('telemetry').open = false;
@@ -530,6 +530,7 @@ $('connect').addEventListener('click', () => {
   return run(connect);
 });
 async function connect() {
+  $('result').hidden = true;
   $('wifi-credentials').textContent = '';
   if (wifiPage) { transport = new HttpTransport(); await transport.open(); }
   else {
@@ -547,14 +548,52 @@ async function connect() {
     if (!viaTTL() && !$('direct').checked) await enterPassthrough(transport, $('uart').value, log);
   }
   client = new Client(transport);
-  try { showInfo(await client.info(true), 'all'); }
-  catch (error) {
-    if (viaTTL() && error instanceof TimeoutError)
-      throw new Error('No response from QuadREC. Check the setup pins and power, then restart with BOOT released. For a blank board, use the web installer.');
-    throw error;
-  }
+  const info = viaTTL() ? await connectTTL() : await client.info(true);
+  if (!info) return;
+  showInfo(info, 'all');
   result(viaTTL() ? 'Connected directly to QuadREC. Open Tools to update firmware.' :
     wifiPage ? 'Connected to the local Wi-Fi page. Camera and flight controller controls are disabled. Exit Wi-Fi when finished.' : 'Connected to QuadREC. Radio recording controls and the OSD are paused. Power cycle the flight controller when finished.', 'success');
+}
+async function connectTTL() {
+  const button = $('connect'), cancel = $('cancel-connect'), hint = $('connection-hint');
+  const label = button.textContent, originalHint = hint.textContent;
+  let cancelled = false, explainedWait = false;
+  cancel.hidden = cancel.disabled = false;
+  cancel.onclick = () => {
+    cancelled = cancel.disabled = true;
+    button.textContent = 'Canceling';
+  };
+  hint.textContent = 'Waiting for QuadREC. Keep the board powered on with BOOT released.';
+  try {
+    const summary = await client.helloTTL({
+      cancelled: () => cancelled,
+      progress(elapsed, limit) {
+        button.textContent = `Connecting · ${Math.floor(elapsed / 1000)} / ${limit / 1000} s`;
+        if (elapsed >= 2500 && !explainedWait) {
+          explainedWait = true;
+          hint.textContent = 'Retrying automatically. If you recently closed or refreshed the page, the previous connection can take up to 30 seconds to expire.';
+        }
+      },
+    });
+    cancel.hidden = true;
+    if (cancelled) {
+      await closeConnection();
+      result('USB–TTL connection canceled.');
+      return null;
+    }
+    button.textContent = 'Reading settings';
+    hint.textContent = 'QuadREC responded. Loading device details.';
+    return await client.readDetails(summary);
+  } catch (error) {
+    if (error instanceof TimeoutError && client?.sequence > 0 && client.uncertain)
+      throw new Error('QuadREC responded, but reading device details timed out. Keep the board powered on and reconnect.');
+    throw error;
+  } finally {
+    cancel.hidden = true;
+    cancel.onclick = null;
+    button.textContent = label;
+    hint.textContent = originalHint;
+  }
 }
 const uartHint = $('connection-hint').textContent;
 const fcLabels = ['connection-title', 'connection-description', 'connect', 'maintenance-notice', 'pin-host', 'speed-hint']
