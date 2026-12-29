@@ -30,6 +30,7 @@ typedef struct {
 static remote_app_t app;
 static remote_scene_t generated, visible;
 static QueueHandle_t contacts, frames;
+static TaskHandle_t input_task;
 static atomic_int battery = -1;
 static bool writable;
 /* One-shot recovery hint across a user-requested software restart. The
@@ -64,15 +65,14 @@ static bool save_book(const uint8_t bytes[REMOTE_BOOK_SIZE])
 static void control(void *arg)
 {
     (void)arg;
-    remote_key_t key = {0};
+    ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
     bool first = true;
     uint32_t last = 0;
     for (;;) {
         remote_ble_poll(&app);
         uint32_t now = board_millis();
-        bool pressed = remote_key_sample(&key, board_key_down(), now);
+        bool pressed = remote_button(&app, board_key_down(), now);
         if (pressed) {
-            remote_record(&app, now);
             ESP_LOGI(TAG, "REC press at %lu ms, generation %lu", (unsigned long)now,
                      (unsigned long)app.session.link.generation);
         }
@@ -122,6 +122,16 @@ static bool startup(void)
     bool nvs = nvs_flash_init() == ESP_OK;
     writable = nvs && load_book(&book);
     if (!writable) ESP_LOGW(TAG, "Cannot read camera list. Leaving existing data untouched");
+    /* A failed first frame must never leave an invisible controller running.
+     * Render with auto-connect suppressed before starting the BLE worker. */
+    remote_book_t preview = book;
+    preview.last = REMOTE_NONE;
+    remote_app_init(&app, preview, save_book, remote_ble_submit, board_millis());
+    app.read_only = !writable;
+    remote_scene(&visible, &app, board_millis(), -1);
+    if (board_display(true, visible.brightness) != ESP_OK) return false;
+    remote_display_render(&visible);
+    if (!board_present_initial_frame()) return false;
     bool radio = nvs && remote_ble_init();
     if (!radio) ESP_LOGE(TAG, "Bluetooth unavailable. Board diagnostics are still accessible");
     if (esp_reset_reason() == ESP_RST_SW && recovery == RECOVERY_BOOT) book.last = REMOTE_NONE;
@@ -129,12 +139,7 @@ static bool startup(void)
     remote_app_init(&app, book, save_book, remote_ble_submit, board_millis());
     app.read_only = !writable;
     app.no_radio = !radio;
-    if (xTaskCreatePinnedToCore(control, "remote_input", 6144, NULL, 6, NULL, 1) != pdPASS) return false;
-    if (xQueueReceive(frames, &visible, pdMS_TO_TICKS(1000)) != pdPASS ||
-        board_display(true, visible.brightness) != ESP_OK) return false;
-    remote_display_render(&visible);
-    lv_refr_now(NULL);
-    return true;
+    return xTaskCreatePinnedToCore(control, "remote_input", 6144, NULL, 6, &input_task, 1) == pdPASS;
 }
 
 void app_main(void)
@@ -152,6 +157,7 @@ void app_main(void)
         }
         ESP_ERROR_CHECK(esp_ota_mark_app_valid_cancel_rollback());
     }
+    xTaskNotifyGive(input_task);
     uint32_t last_touch = 0, last_power = board_millis() - 5000, last_log = 0;
     contact_t point = {0};
     bool touched = false, reject = false;

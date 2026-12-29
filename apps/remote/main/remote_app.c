@@ -354,12 +354,41 @@ void remote_camera(remote_app_t *a, remote_link_t link, const camera_controller_
     }
 }
 
+bool remote_button(remote_app_t *a, bool down, uint32_t now)
+{
+    /* A connection, a camera shutter or the end of saving can occur
+     * during debounce. Keep the first edge's intent through contact bounce. */
+    if (down && !a->key_tracked) {
+        a->key_tracked = true;
+        a->key_generation = a->session.link.generation;
+        a->key_revision = a->revision;
+        a->key_recording = a->session.state.recording;
+        a->key_eligible = a->verified && !a->applying && remote_can_shutter(&a->session, now);
+    }
+    bool pressed = remote_key_sample(&a->key, down, now);
+    if (!down && a->key.armed && now - a->key.changed_ms >= 30) a->key_tracked = false;
+    if (!pressed) return false;
+    if (a->key_revision != a->revision || a->key_generation != a->session.link.generation ||
+        a->key_recording != a->session.state.recording ||
+        (!a->key_eligible && a->page == PAGE_HOME && a->verified && remote_can_shutter(&a->session, now))) {
+        remote_screen_wake(&a->screen, now);
+        return false;
+    }
+    remote_record(a, now);
+    return true;
+}
+
 void remote_record(remote_app_t *a, uint32_t now)
 {
+    bool asleep = a->screen.asleep;
     remote_screen_wake(&a->screen, now);
     remote_job_t job = {.type = JOB_RECORD, .link = a->session.link};
     if (a->page == PAGE_TEST) { ++a->test_keys; return; }
     if (a->page != PAGE_HOME && a->verified) {
+        if (asleep && !a->session.draining && !a->applying) {
+            page(a, PAGE_HOME);
+            return;
+        }
         hint(a, "請回主畫面操作 REC", now);
         return;
     }
@@ -409,6 +438,7 @@ void remote_tick(remote_app_t *a, uint32_t now)
     if (s->draining && a->page != PAGE_FAULT && now - a->started_ms >= 15000) {
         a->after_close = UI_NONE;
         s->uncertain = true;
+        a->locked = false;
         page(a, PAGE_FAULT);
         remote_screen_wake(&a->screen, now);
     }
@@ -425,6 +455,5 @@ void remote_tick(remote_app_t *a, uint32_t now)
         remote_discovered(a, a->scan_id, NULL, now);
     if (a->page == PAGE_PAIR && now - a->started_ms >= 60000)
         close_for(a, UI_NONE, 0, now);
-    if (remote_screen_idle(&a->screen, now, (uint32_t)a->book.sleep_seconds * 1000) &&
-        a->verified && !s->draining && a->page != PAGE_HOME && a->page != PAGE_TEST) page(a, PAGE_HOME);
+    remote_screen_idle(&a->screen, now, (uint32_t)a->book.sleep_seconds * 1000);
 }

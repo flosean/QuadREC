@@ -6,7 +6,6 @@
 static remote_app_t app;
 static remote_scene_t scene;
 static uint32_t now;
-static remote_key_t button;
 static bool key, pulse;
 static uint32_t pressed;
 static uint32_t millis(void) { return now; }
@@ -168,7 +167,6 @@ static void process(void)
 static void boot(remote_book_t book)
 {
     busy = connected = dirty = key = pulse = false;
-    button = (remote_key_t){0};
     remote_app_init(&app, book, save_book, post, now);
     drawn = now - 50;
     sim_tick(now);
@@ -193,7 +191,7 @@ void sim_tick(uint32_t ms)
 {
     now = ms;
     process();
-    if (remote_key_sample(&button, key || pulse, now)) remote_record(&app, now);
+    remote_button(&app, key || pulse, now);
     if (pulse && now - pressed >= 40) pulse = false;
     remote_tick(&app, now);
     if (!now || now - drawn >= 40 || scene.revision != app.revision || scene.asleep != app.screen.asleep) {
@@ -211,7 +209,7 @@ void sim_key(bool down)
     if (down && !key) {
         pulse = true;
         pressed = now;
-        remote_key_sample(&button, true, now);
+        remote_button(&app, true, now);
     }
     key = down;
 }
@@ -268,8 +266,10 @@ static void press(void)
 int sim_check(void)
 {
     sim_init();
-    advance(1400);
-    CHECK(app.verified && app.page == PAGE_HOME);
+    advance(880);
+    press(); /* The down edge precedes actual connection by 20 ms. */
+    advance(370);
+    CHECK(app.verified && app.page == PAGE_HOME && !busy && !device[0].recording);
     CHECK(sim_capture("standby.bmp"));
     CHECK(sim_preview("preview.bmp"));
     tap(300, 408);

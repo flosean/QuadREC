@@ -10,6 +10,8 @@
 #include "esp_lcd_panel_ops.h"
 #include "esp_lcd_touch_cst9217.h"
 #include "esp_timer.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h"
 #include "lvgl.h"
 
 enum { SIDE = 480, ROWS = 20, BUFFER_BYTES = SIDE * ROWS * 2, REC = GPIO_NUM_18 };
@@ -19,6 +21,8 @@ static esp_lcd_touch_handle_t touch;
 static i2c_master_dev_handle_t pmu;
 static bool awake;
 static unsigned level;
+static SemaphoreHandle_t completed;
+static bool transfer_pending, transfer_failed, transfer_started;
 
 /* Register values for the 480x480 glass, from Waveshare boards 0.3.9,
  * esp32_s3_touch_amoled_2_16/setup_device.c (Espressif Systems, CC0-1.0).
@@ -47,18 +51,44 @@ bool board_key_down(void)
 
 static bool flushed(esp_lcd_panel_io_handle_t io, esp_lcd_panel_io_event_data_t *event, void *ctx)
 {
-    lv_display_flush_ready(ctx);
-    return false;
+    BaseType_t wake = pdFALSE;
+    xSemaphoreGiveFromISR((SemaphoreHandle_t)ctx, &wake);
+    return wake == pdTRUE;
+}
+
+/* LVGL permits a single in-flight flush with partial double buffering.
+ * Keep the interrupt free of UI calls and bound the very first transfer. */
+static void wait_transfer(lv_display_t *display)
+{
+    (void)display;
+    if (!transfer_pending) return;
+    if (xSemaphoreTake(completed, pdMS_TO_TICKS(500)) != pdTRUE) {
+        ESP_LOGE(TAG, "Panel transfer timeout");
+        transfer_failed = true;
+    }
+    transfer_pending = false;
 }
 
 static void flush(lv_display_t *display, const lv_area_t *a, uint8_t *data)
 {
+    if (transfer_failed) {
+        lv_display_flush_ready(display);
+        return;
+    }
     lv_draw_rgb565_swap(data, lv_area_get_size(a));
     esp_err_t result = esp_lcd_panel_draw_bitmap(panel, a->x1, a->y1, a->x2 + 1, a->y2 + 1, data);
     if (result != ESP_OK) {
         ESP_LOGE(TAG, "Panel transfer failed: %s", esp_err_to_name(result));
+        transfer_failed = true;
         lv_display_flush_ready(display);
-    }
+    } else transfer_pending = transfer_started = true;
+}
+
+bool board_present_initial_frame(void)
+{
+    lv_refr_now(NULL);
+    wait_transfer(NULL);
+    return transfer_started && !transfer_failed;
 }
 
 static void align_update(lv_event_t *event)
@@ -78,7 +108,9 @@ static esp_err_t init_display(void)
     ESP_RETURN_ON_FALSE(display, ESP_ERR_NO_MEM, TAG, "LVGL display");
     spi_bus_config_t bus = CO5300_PANEL_BUS_QSPI_CONFIG(38, 4, 5, 6, 7, BUFFER_BYTES);
     ESP_RETURN_ON_ERROR(spi_bus_initialize(SPI2_HOST, &bus, SPI_DMA_CH_AUTO), TAG, "QSPI");
-    esp_lcd_panel_io_spi_config_t io_cfg = CO5300_PANEL_IO_QSPI_CONFIG(12, flushed, display);
+    completed = xSemaphoreCreateBinary();
+    ESP_RETURN_ON_FALSE(completed, ESP_ERR_NO_MEM, TAG, "Panel completion");
+    esp_lcd_panel_io_spi_config_t io_cfg = CO5300_PANEL_IO_QSPI_CONFIG(12, flushed, completed);
     io_cfg.trans_queue_depth = 3;
     esp_lcd_panel_io_handle_t io;
     ESP_RETURN_ON_ERROR(esp_lcd_new_panel_io_spi(SPI2_HOST, &io_cfg, &io), TAG, "Panel IO");
@@ -101,12 +133,14 @@ static esp_err_t init_display(void)
     lv_display_set_color_format(display, LV_COLOR_FORMAT_RGB565);
     lv_display_set_buffers(display, first, second, BUFFER_BYTES, LV_DISPLAY_RENDER_MODE_PARTIAL);
     lv_display_set_flush_cb(display, flush);
+    lv_display_set_flush_wait_cb(display, wait_transfer);
     lv_display_add_event_cb(display, align_update, LV_EVENT_INVALIDATE_AREA, NULL);
     return ESP_OK;
 }
 
 esp_err_t board_display(bool on, unsigned brightness)
 {
+    if (transfer_failed) return ESP_FAIL;
     if (brightness < 1 || brightness > 100) return ESP_ERR_INVALID_ARG;
     if (on != awake) {
         ESP_RETURN_ON_ERROR(esp_lcd_panel_disp_on_off(panel, on), TAG, "Panel power");

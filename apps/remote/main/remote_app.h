@@ -57,6 +57,9 @@ typedef struct {
     camera_telemetry_t telemetry;
     remote_book_t book;
     remote_screen_t screen;
+    remote_key_t key;
+    uint32_t key_generation, key_revision;
+    bool key_tracked, key_recording, key_eligible;
     remote_submit_t submit;
     remote_writer_t write;
     remote_scan_t found;
@@ -82,6 +85,7 @@ void remote_app_init(remote_app_t *app, remote_book_t book, remote_writer_t writ
                      remote_submit_t submit, uint32_t now);
 void remote_tick(remote_app_t *app, uint32_t now);
 void remote_record(remote_app_t *app, uint32_t now);
+bool remote_button(remote_app_t *app, bool down, uint32_t now);
 void remote_action(remote_app_t *app, remote_action_t action, unsigned slot, uint32_t now);
 void remote_discovered(remote_app_t *app, uint32_t id, const remote_scan_t *list, uint32_t now);
 void remote_camera(remote_app_t *app, remote_link_t link, const camera_controller_state_t *state,

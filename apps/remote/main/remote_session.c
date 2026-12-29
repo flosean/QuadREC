@@ -97,10 +97,15 @@ bool remote_confirmed(const remote_session_t *s, uint32_t now)
            s->state.recording && !s->state.saving && !s->state.snapshot.starting;
 }
 
+bool remote_can_shutter(const remote_session_t *s, uint32_t now)
+{
+    return remote_status_known(s, now) && !s->uncertain && !s->queued && !s->feedback.pending &&
+           !s->state.snapshot.starting && camera_can_request_recording(&s->state);
+}
+
 bool remote_shutter(remote_session_t *s, uint32_t now, remote_ticket_t *out)
 {
-    if (!remote_status_known(s, now) || s->uncertain || s->queued || s->feedback.pending || s->state.snapshot.starting ||
-        !camera_can_request_recording(&s->state)) return false;
+    if (!remote_can_shutter(s, now)) return false;
     if (!++s->request) ++s->request;
     s->queued = true;
     s->queued_ms = now;

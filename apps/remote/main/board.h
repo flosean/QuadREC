@@ -10,4 +10,5 @@ uint32_t board_millis(void);
 bool board_key_down(void);
 bool board_touch(bool *down, int *x, int *y);
 esp_err_t board_display(bool awake, unsigned brightness);
+bool board_present_initial_frame(void);
 int board_battery(void);

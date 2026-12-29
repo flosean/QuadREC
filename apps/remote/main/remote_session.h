@@ -42,6 +42,7 @@ bool remote_begin(remote_session_t *s, remote_peer_t peer);
 bool remote_report(remote_session_t *s, remote_link_t link, const camera_controller_state_t *status, remote_stamp_t stamp);
 bool remote_status_known(const remote_session_t *s, uint32_t now);
 bool remote_stalled(const remote_session_t *s, uint32_t now);
+bool remote_can_shutter(const remote_session_t *s, uint32_t now);
 bool remote_shutter(remote_session_t *s, uint32_t now, remote_ticket_t *out);
 bool remote_sent(remote_session_t *s, remote_ticket_t ticket, bool accepted, uint32_t now);
 bool remote_confirmed(const remote_session_t *s, uint32_t now);

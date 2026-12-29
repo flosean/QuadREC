@@ -7,7 +7,7 @@ if (!$install) { throw 'Install MSVC C and C++ Build Tools for the desktop simul
 $vcvars = Join-Path $install 'VC\Auxiliary\Build\vcvars64.bat'
 Push-Location -LiteralPath $root
 try {
-    $command = 'call "{0}" >nul && cmake -G Ninja -S apps/remote/simulator -B build-remote-sim -DCMAKE_BUILD_TYPE=Release && cmake --build build-remote-sim --parallel 6' -f $vcvars
+    $command = 'call "{0}" >nul && set "VSLANG=1033" && cmake -G Ninja -S apps/remote/simulator -B build-remote-sim -DCMAKE_BUILD_TYPE=Release && cmake --build build-remote-sim --parallel 6' -f $vcvars
     & cmd.exe /d /s /c $command
     if ($LASTEXITCODE -ne 0) { throw 'Desktop simulator build failed.' }
     if ($Test) {

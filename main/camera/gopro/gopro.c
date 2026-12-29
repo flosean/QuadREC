@@ -53,8 +53,9 @@ static atomic_bool s_remembered;
 static esp_bd_addr_t s_address;
 static uint8_t s_address_type;
 static gopro_handles_t s_handles;
-static gopro_exchange_result_t exchange(gopro_rx_t *, unsigned, const uint8_t *, uint32_t);
-static gopro_session_t s_client = {.all_status = true, .requests = &gopro_legacy, .exchange = exchange};
+/* Keep the 2 KiB reassembly buffer in BSS. Initializing function pointers
+ * here would store the entire zero-filled buffer in every Flight image. */
+static gopro_session_t s_client;
 
 static void reset_rx(void)
 {
@@ -541,6 +542,9 @@ failed:
 
 esp_err_t gopro_init(bool auto_wake)
 {
+    s_client.all_status = true;
+    s_client.requests = &gopro_legacy;
+    s_client.exchange = exchange;
     s_auto_wake = auto_wake;
     s_state = (camera_controller_state_t) {
         .protocol = CAMERA_PROTOCOL_GOPRO, .phase = CAMERA_PHASE_INITIALIZING,

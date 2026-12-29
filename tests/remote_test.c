@@ -604,8 +604,9 @@ static void stuck_close(void)
     remote_camera(&app, old, &c, at(10), 10);
     remote_action(&app, UI_SWITCH, 0, 50);
     unsigned before = jobs;
+    app.locked = true; /* A stalled close can also follow locked REC recovery. */
     remote_tick(&app, 16000);
-    assert(app.page == PAGE_FAULT && app.session.draining && !app.restart_requested);
+    assert(app.page == PAGE_FAULT && !app.locked && app.session.draining && !app.restart_requested);
     tap(&app, 220, 400, 16100, 100);
     assert(!app.restart_requested);
     remote_record(&app, 16400);
@@ -614,6 +615,50 @@ static void stuck_close(void)
     assert(app.restart_requested);
     remote_lost(&app, old, 17800);
     assert(jobs == before && app.page == PAGE_OFFLINE && !app.restart_requested);
+}
+
+static void key_context(void)
+{
+    remote_app_t app;
+    remote_book_t book = remote_defaults();
+    remote_peer_t other = front;
+    other.address[5] = 12;
+    assert(remote_remember(&book, other) && remote_remember(&book, front));
+    remote_app_init(&app, book, write_book, submit, 0);
+    remote_link_t link = job.link;
+    camera_controller_state_t c = {.protocol = front.protocol, .phase = CAMERA_PHASE_READY,
+        .link_connected = true, .recording_valid = true};
+    unsigned before = jobs;
+    remote_button(&app, false, 1);
+    remote_button(&app, false, 35);
+    remote_button(&app, true, 80);
+    remote_camera(&app, link, &c, at(100), 100);
+    remote_button(&app, true, 120);
+    assert(app.verified && jobs == before);
+    remote_button(&app, false, 125);
+    remote_button(&app, false, 160);
+    remote_button(&app, true, 170);
+    c.recording = true;
+    remote_camera(&app, link, &c, at(180), 180);
+    remote_button(&app, true, 220);
+    assert(jobs == before && remote_confirmed(&app.session, 220));
+    remote_button(&app, false, 225);
+    remote_button(&app, false, 260);
+    c.recording = false;
+    remote_camera(&app, link, &c, at(270), 270);
+    remote_action(&app, UI_CAMERAS, 0, 290);
+    remote_action(&app, UI_MANAGE, 0, 295);
+    app.screen.asleep = true;
+    remote_tick(&app, 300);
+    remote_button(&app, true, 320);
+    remote_button(&app, true, 355);
+    assert(app.page == PAGE_HOME && !app.screen.asleep && jobs == before);
+    remote_button(&app, false, 360);
+    remote_button(&app, false, 395);
+    app.screen.asleep = true;
+    remote_button(&app, true, 400);
+    remote_button(&app, true, 440);
+    assert(jobs == before + 1 && job.type == JOB_RECORD && job.ticket.start);
 }
 
 int main(void)
@@ -634,6 +679,7 @@ int main(void)
     photo_and_timeout();
     stuck_close();
     preset_readback();
+    key_context();
     puts("Remote: key, wake, REC truth, switching, late reports, pairing, storage and settings passed.");
     return 0;
 }
