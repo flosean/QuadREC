@@ -217,6 +217,14 @@
             <label id="action2-option" class="check" hidden><input id="action2-auto-video" name="action2-auto-video" autocomplete="off" type="checkbox" disabled><span>Switch Action 2 to video automatically<small>When you start recording, switch an idle camera from photo to video. Recording waits for confirmation.</small></span></label>
             <p id="action2-update" class="hint" hidden>Automatic video mode is unavailable on this module.</p>
             <label class="check"><input id="heads-up" name="heads-up" autocomplete="off" type="checkbox" checked><span>Show camera alerts<small>Critical errors such as recording failures always appear.</small></span></label>
+            <label hidden>Bluetooth transmit power
+              <select id="ble-tx" name="ble-tx" autocomplete="off">
+                <option value="1">Low (+3 dBm)</option>
+                <option value="0" selected>Medium (+9 dBm, default)</option>
+                <option value="2">High (+15 dBm)</option>
+              </select>
+              <small>Applies to QuadREC only. Save and restart to apply.</small>
+            </label>
             <label class="check"><input id="link-pause" name="link-pause" autocomplete="off" type="checkbox"><span>Link Pause<small>Let your phone connect to the camera. Save and restart to pause Bluetooth and recording controls. Pairing is kept. Turn this off and restart to resume.</small></span></label>
             <details id="advanced"><summary><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 7h3m5 0h11m-19 10h11m5 0h3"/><circle cx="8" cy="7" r="2.5"/><circle cx="16" cy="17" r="2.5"/></svg>Warning thresholds and LED</summary>
               <div class="settings-grid">

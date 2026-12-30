@@ -2,7 +2,7 @@
 
 Start and stop a DJI or GoPro camera from your Betaflight radio. QuadREC Flight connects an ESP32 to the flight controller (FC) over UART and to one camera over Bluetooth. Your goggles show `CAM REC` once the camera confirms recording.
 
-**[Open the configurator](https://flosean.github.io/QuadREC/)** · [Install firmware](https://flosean.github.io/QuadREC/install.html) · [Flight 2.0.1 downloads](docs/build-and-flash.md#release-packages) · [Offline configurator](https://github.com/flosean/QuadREC/releases/download/v2.0.1/QuadREC-2.0.1-configurator.zip)
+**[Open the configurator](https://flosean.github.io/QuadREC/)** · [Install firmware](https://flosean.github.io/QuadREC/install.html) · [Flight 2.0.2 downloads](docs/build-and-flash.md#release-packages) · [Offline configurator](https://github.com/flosean/QuadREC/releases/download/v2.0.2/QuadREC-2.0.2-configurator.zip)
 
 **QuadREC Remote** is a handheld ESP32-S3 controller in development. [Try the Windows simulator](docs/remote.md#try-the-simulator) or see the [hardware checklist](docs/remote-bringup.zh-TW.md). The setup below is for Flight.
 

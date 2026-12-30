@@ -346,6 +346,7 @@ function renderControls() {
   showField('stop-delay', options.delay);
   showField('low-remaining', extended);
   showField('heads-up', extended);
+  showField('ble-tx', current?.tx !== undefined);
   showField('gopro-auto-wake', options.gopro);
   showField('hilight-user', options.tag);
   // Even in ARM mode, a stored USER assignment must differ from HiLight.
@@ -395,7 +396,7 @@ function renderControls() {
   firmwarePanel?.(current, locked || !!current?.reset_pending, updating);
 }
 // Use the same field names and input types for loading and saving a draft.
-const basicFields = {user_mode_id: 'user', led_percent: 'led', low_battery_percent: 'low-battery',
+const basicFields = {tx: 'ble-tx', user_mode_id: 'user', led_percent: 'led', low_battery_percent: 'low-battery',
   link_paused: 'link-pause', action2_auto_video: 'action2-auto-video', gopro_auto_wake: 'gopro-auto-wake', hilight_user: 'hilight-user'};
 const controlFields = {record_mode: 'record-mode', stop_delay_seconds: 'stop-delay', auto_record: 'auto-record',
   auto_stop: 'auto-stop', low_remaining_seconds: 'low-remaining', heads_up_warnings: 'heads-up'};
@@ -406,6 +407,7 @@ function populateFields(fields, data) {
   }
 }
 function showInfo(value, populate) {
+  if (current?.tx === undefined && value.tx !== undefined) $('ble-tx').value = value.saved_tx ?? value.tx;
   current = value;
   setText('version', value.version);
   const nano = value.camera === NANO, action2 = value.camera === ACTION2;
@@ -731,6 +733,7 @@ function recordingDraft() {
   const changes = {};
   for (const [key, id] of Object.entries(fields)) {
     const input = $(id);
+    if (key === 'tx' && current.tx === undefined) continue;
     if (key === 'action2_auto_video' && input.disabled || key === 'gopro_auto_wake' && !options.gopro ||
         key === 'hilight_user' && !options.tag) continue;
     const value = input.type === 'checkbox' ? input.checked : input.type === 'number' ? input.valueAsNumber : Number(input.value);
@@ -745,6 +748,7 @@ function renderDraft() {
   const saved = available && {...savedSettings(current), ...(current.control_raw === undefined ? {} : savedControl(current))};
   const changed = available && Object.entries(recordingDraft()).some(([key, value]) => saved[key] !== value);
   const restart = available && (current.settings_raw !== (current.saved_settings_raw ?? current.settings_raw) ||
+    current.tx !== (current.saved_tx ?? current.tx) ||
     current.control_raw !== (current.saved_control_raw ?? current.control_raw));
   setText('draft-status', changed ? 'Unsaved changes' : restart ? 'Restart to apply saved settings' : '');
   $('undo-settings').hidden = !changed;

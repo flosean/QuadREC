@@ -110,7 +110,10 @@ export function decodeControl(raw) {
     auto_stop: !!(raw & (1 << 9)), low_remaining_seconds: (raw >>> 10) & 4095, heads_up_warnings: !!(raw & (1 << 22)) };
   encodeControl(s); return s;
 }
-export const savedSettings = info => decodeSettings(info.saved_settings_raw ?? info.settings_raw);
+export const savedSettings = info => ({
+  ...decodeSettings(info.saved_settings_raw ?? info.settings_raw),
+  ...(info.tx === undefined ? {} : {tx: info.saved_tx ?? info.tx})
+});
 export const savedControl = info => decodeControl(info.saved_control_raw ?? info.control_raw);
 const validDirection = n => [0, 1, 2].includes(n);
 export const supportsDirection = d => validDirection(d?.uart_direction) && validDirection(d?.saved_uart_direction);
@@ -385,7 +388,7 @@ export class Client {
     const current = await this.info(false, 5000, 3, { summaryOnly: true });
     const extended = current.control_raw !== undefined;
     const extra = extended ? savedControl(current) : {};
-    const keys = [...Object.keys(decodeSettings(current.settings_raw)), ...Object.keys(extra)];
+    const keys = [...Object.keys(savedSettings(current)), ...Object.keys(extra)];
     if (Object.keys(changes).some(key => !keys.includes(key))) throw new Error('This firmware does not support the selected settings. Update the firmware first.');
     const value = { ...savedSettings(current), ...extra, ...changes };
     if ((value.hilight_user || !value.gopro_auto_wake) && current.gopro_controls !== 1) throw new Error('Update the firmware to enable GoPro controls.');
@@ -397,6 +400,11 @@ export class Client {
     const raw = encodeSettings(value), expected = { settings_raw: raw };
     let payload = u32(raw);
     if (extended) { expected.control_raw = encodeControl(value); payload = join(payload, u32(expected.control_raw)); }
+    if (current.tx !== undefined) {
+      if (!extended || ![0, 1, 2].includes(value.tx)) throw new Error('Invalid Bluetooth transmit power.');
+      expected.tx = value.tx;
+      payload = join(payload, Uint8Array.of(value.tx));
+    }
     await this.request(CMD.SETTINGS, payload); return this.reboot(expected);
   }
   async setLayout(rows, lines) {

@@ -2,6 +2,14 @@
 #include <setjmp.h>
 #include <stdio.h>
 #define RR_CONTROLLER_HOST_TEST
+typedef enum { ESP_PWR_LVL_P3, ESP_PWR_LVL_P9, ESP_PWR_LVL_P15 } esp_power_level_t;
+typedef enum { ESP_BLE_PWR_TYPE_DEFAULT, ESP_BLE_PWR_TYPE_SCAN, ESP_BLE_PWR_TYPE_ADV } esp_ble_power_type_t;
+static esp_power_level_t tx_levels[3];
+static int esp_ble_tx_power_set(esp_ble_power_type_t type, esp_power_level_t power)
+{
+    tx_levels[type] = power;
+    return 0;
+}
 #include "../main/camera/camera_controller.c"
 #include "../components/dji_camera_sdk/ble/camera_picker.c"
 
@@ -266,8 +274,15 @@ static void test_wake_worker(void)
     missing = true;
     tick = 1000;
     assert(camera_controller_init() == ESP_OK && !s_wake_enabled); /* no target */
+    for (int i = 0; i < 3; i++) assert(tx_levels[i] == ESP_PWR_LVL_P9);
+    settings.ble_tx = 1;
     profile_present = true;
     assert(camera_controller_init() == ESP_OK && !s_wake_enabled); /* no opt-in */
+    for (int i = 0; i < 3; i++) assert(tx_levels[i] == ESP_PWR_LVL_P3);
+    settings.ble_tx = 2;
+    assert(camera_controller_init() == ESP_OK);
+    for (int i = 0; i < 3; i++) assert(tx_levels[i] == ESP_PWR_LVL_P15);
+    settings.ble_tx = 0;
     pair_camera(true);
     assert(!wake_count);
     wrong_type = wake_saved = true;

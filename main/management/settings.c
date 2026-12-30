@@ -11,7 +11,7 @@ rr_settings_t rr_settings_defaults(uint8_t user_mode_id)
 
 bool rr_settings_valid(const rr_settings_t *s)
 {
-    return s && s->user_mode_id >= 40 && s->user_mode_id <= 43 &&
+    return s && s->ble_tx <= 2 && s->user_mode_id >= 40 && s->user_mode_id <= 43 &&
         s->hilight_user <= 4 && s->hilight_user + 39 != s->user_mode_id &&
         (s->osd_lines == 2 || s->osd_lines == 4) &&
         s->led_percent >= 1 && s->led_percent <= 100 &&

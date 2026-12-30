@@ -13,6 +13,7 @@ typedef struct {
     uint8_t osd_lines;
     uint8_t led_percent;
     uint8_t low_battery_percent; /* 0 disables the warning. */
+    uint8_t ble_tx; /* 0 medium (legacy), 1 low, 2 high */
     bool link_paused;
     bool owns_extra_lines; /* Once opted into four lines, clear unused lines 3/4. */
     rr_record_mode_t record_mode;

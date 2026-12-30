@@ -5,6 +5,12 @@
 - QuadREC Remote adds a handheld ESP32-S3 controller and a Windows simulator. [Hardware verification](docs/remote-bringup.zh-TW.md) is pending.
 - Flight and Remote share camera protocols. [Separate release selections](config/releases.json) keep the public installer on the approved Flight build.
 
+## [Flight 2.0.2](https://github.com/flosean/QuadREC/releases/tag/v2.0.2) · 2026-12-30
+
+- Choose Low (+3 dBm), Medium (+9 dBm) or High (+15 dBm) under **Recording → Camera link → Bluetooth transmit power**. Save and restart to apply. Upgrades keep the previous +9 dBm default.
+- Retry USB–TTL connections when a previous session is still open, with progress and cancellation.
+- Keep background status checks from interrupting user actions. Offer stable updates for recognized prerelease builds.
+
 ## [Flight 2.0.1](https://github.com/flosean/QuadREC/releases/tag/v2.0.1) · 2026-12-29
 
 - Each module has its own DJI Action 2 remote identity. Approve it on the camera if prompted after upgrading.

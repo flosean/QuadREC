@@ -109,7 +109,8 @@ const port = {
       }
       if (packet.command === CMD.SETTINGS) {
         state.saved_settings_raw = data.getUint32(0, true);
-        if (packet.payload.length === 8) state.saved_control_raw = data.getUint32(4, true);
+        if (packet.payload.length === 9) state.saved_tx = packet.payload[8];
+        if (packet.payload.length >= 8) state.saved_control_raw = data.getUint32(4, true);
       }
       if (packet.command === CMD.SET_OSD_LAYOUT) state.saved_osd_layout = decodeLayout(packet.payload);
       if (packet.command === CMD.RESET) state.reset_pending = packet.payload[0];
@@ -153,10 +154,12 @@ const port = {
       if (packet.command === CMD.REBOOT) {
         moduleRate = 115200;
         state.camera = selectedCamera; state.settings_raw = state.saved_settings_raw;
+        if (state.saved_tx !== undefined) state.tx = state.saved_tx;
         state.control_raw = state.saved_control_raw; deviceSession = 0;
         state.osd_layout = state.saved_osd_layout;
         if (state.reset_pending === 1) state.settings_raw = state.saved_settings_raw |= 8;
         if (state.reset_pending === 2) {
+          if (state.tx !== undefined) state.tx = state.saved_tx = 0;
           state.settings_raw = state.saved_settings_raw = 0x01000050;
           state.control_raw = state.saved_control_raw = 0x01400328;
           state.osd_layout = state.saved_osd_layout = ['', '', '', ''];
@@ -244,6 +247,7 @@ try {
   await navigate('recording');
   check($('test-recording').disabled && $('test-hint').textContent.includes(wifiTest ? 'Wi-Fi' : 'firmware'),
     'test explains missing USB or firmware support');
+  check($('ble-tx').closest('label').hidden, 'legacy firmware hides transmit power');
   check($('save-settings').disabled, 'unchanged settings do not offer a restart');
   $('record-mode').value = '2'; $('record-mode').dispatchEvent(new win.Event('change'));
   check($('user-label').textContent === 'Recording button' &&
@@ -441,6 +445,7 @@ try {
   check($('line-selector').hidden && $('layout-controls').contains($('osd')), 'layout controls return on capable firmware');
   state.nano_capable = state.action2_controls = 1;
   extraTelemetry = {mode: 'PHOTO', starting: 1, total_capacity: 32000, battery_mv: 3980, battery_temp_c10: -25, battery_ma: -123, warnings: 4096};
+  state.tx = state.saved_tx = 0;
   await click('refresh');
   check(!$('action2-auto-video').disabled && !$('action2-auto-video').checked && !$('action2-tokens').hidden,
     'Action 2 auto video is opt-in');
@@ -450,7 +455,14 @@ try {
     !telemetry.includes('SD') && $('device-status').textContent.includes('Waiting for camera confirmation'), 'signed battery telemetry, neutral storage label and unconfirmed recording start');
   extraTelemetry = {starting: 0, total_capacity: null, battery_mv: null, battery_temp_c10: null, battery_ma: 0};
   await navigate('recording');
+  check(!$('ble-tx').closest('label').hidden && $('ble-tx').value === '0', 'medium power by default');
+  $('ble-tx').value = '1'; $('ble-tx').dispatchEvent(new win.Event('input', {bubbles: true}));
+  check(!$('save-settings').disabled, 'power alone enables save');
+  $('undo-settings').click();
+  check($('ble-tx').value === '0', 'undo restores medium power');
+  $('ble-tx').value = '2';
   $('action2-auto-video').click(); await click('save-settings');
+  check(state.tx === 2 && $('ble-tx').value === '2', 'high power survives restart');
   check(state.settings_raw === 0x01080050 && $('action2-auto-video').checked && $('result').textContent.includes('verified after restart'),
     'Action 2 selection survives verified restart');
   check(!$('camera-telemetry').textContent.match(/Battery temperature|Total capacity|Battery voltage/) && $('camera-telemetry').textContent.includes('0 mA'),

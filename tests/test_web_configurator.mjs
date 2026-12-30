@@ -336,6 +336,24 @@ test('record settings migrate, preserve legacy fields and verify both words afte
   assert.equal(writes.length, 1);
 });
 
+test('BLE power uses the ninth byte only on supporting firmware and verifies restart', async () => {
+  const client = new Client({});
+  const info = { settings_raw: 0x01000050, control_raw: 0x01400328 };
+  client.info = async () => info;
+  client.reboot = async expected => expected;
+  await assert.rejects(client.setSettings({tx: 1}), /does not support/);
+  info.tx = 0;
+  for (const tx of [1, 2, 0]) {
+    client.request = async (cmd, payload) => {
+      assert.equal(cmd, CMD.SETTINGS);
+      assert.equal(payload.length, 9);
+      assert.equal(payload[8], tx);
+    };
+    assert.equal((await client.setSettings({tx})).tx, tx);
+  }
+  await assert.rejects(client.setSettings({tx: 3}), /Invalid Bluetooth/);
+});
+
 test('UART selection never probes other peripherals or guesses among MSP candidates', () => {
   const ports = 'serial 20 1 115200 0 0 0\r\nserial 0 64 115200 0 0 0\r\nserial 2 1 115200 0 0 0\r\n';
   assert.equal(selectUart(ports), 3); assert.equal(selectUart(ports, '3'), 3); assert.throws(() => selectUart(ports, '1'));

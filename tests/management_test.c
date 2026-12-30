@@ -11,6 +11,7 @@ static size_t written, response_size;
 static unsigned writes, switches, restarts, aborts, pairs, commits;
 static esp_err_t fail_write, fail_end, fail_switch, fail_commit;
 static esp_err_t fail_set, fail_open, fail_get;
+static uint32_t saved_tx, staged_tx;
 static uint32_t saved_camera, saved_settings, staged_camera, staged_settings;
 static uint32_t saved_dir, staged_dir;
 static uint64_t saved_v2, staged_v2;
@@ -74,7 +75,7 @@ esp_err_t nvs_open(const char *name, int mode, nvs_handle_t *handle) {
     assert(strcmp(name, "rotorrec") == 0);
     if (fail_open) return fail_open;
     if (mode == NVS_READWRITE) {
-        staged_camera = saved_camera; staged_settings = saved_settings; staged_v2 = saved_v2;
+        staged_tx = saved_tx; staged_camera = saved_camera; staged_settings = saved_settings; staged_v2 = saved_v2;
         staged_dir = saved_dir;
         staged_stop = saved_stop;
         staged_layout = saved_layout;
@@ -85,6 +86,7 @@ esp_err_t nvs_get_u32(nvs_handle_t h, const char *name, uint32_t *value) {
     (void)h;
     if (fail_get) return fail_get;
     if (!strcmp(name, "uart_dir")) { *value = saved_dir; return saved_dir ? ESP_OK : ESP_ERR_NVS_NOT_FOUND; }
+    if (!strcmp(name, "ble_tx")) { *value = saved_tx; return saved_tx ? ESP_OK : ESP_ERR_NVS_NOT_FOUND; }
     assert(!strcmp(name, "camera_v1") || !strcmp(name, "settings_v1"));
     *value = !strcmp(name, "camera_v1") ? saved_camera : saved_settings;
     return *value ? ESP_OK : ESP_ERR_NVS_NOT_FOUND;
@@ -92,7 +94,8 @@ esp_err_t nvs_get_u32(nvs_handle_t h, const char *name, uint32_t *value) {
 esp_err_t nvs_set_u32(nvs_handle_t h, const char *name, uint32_t value) {
     (void)h;
     if (fail_set) return fail_set;
-    if (!strcmp(name, "camera_v1")) staged_camera = value;
+    if (!strcmp(name, "ble_tx")) staged_tx = value;
+    else if (!strcmp(name, "camera_v1")) staged_camera = value;
     else if (!strcmp(name, "uart_dir")) staged_dir = value;
     else { assert(!strcmp(name, "settings_v1")); staged_settings = value; }
     return ESP_OK;
@@ -104,7 +107,7 @@ esp_err_t nvs_commit(nvs_handle_t h) {
     }
     (void)h; ++commits;
     if (!fail_commit) {
-        saved_camera = staged_camera; saved_settings = staged_settings; saved_v2 = staged_v2;
+        saved_tx = staged_tx; saved_camera = staged_camera; saved_settings = staged_settings; saved_v2 = staged_v2;
         saved_dir = staged_dir;
         saved_stop = staged_stop;
         saved_layout = staged_layout;
@@ -476,7 +479,7 @@ static void compressed_tests(void)
 
 static void settings_tests(void)
 {
-    saved_camera = saved_settings = 0;
+    saved_tx = saved_camera = saved_settings = 0;
     saved_v2 = 0;
     reset();
     assert(rr_settings_encode(management_settings()) == 0x01000050U);
@@ -606,6 +609,19 @@ static void control_settings_tests(void)
     command(RR_SET_SETTINGS); request.length = 4; rr_put32(request.payload, rr_settings_encode(&next));
     assert(transact() == ESP_OK && (uint32_t)(saved_v2 >> 32) == control && s_saved_settings.hilight_user == 2);
     assert(s_saved_settings.action2_auto_video);
+    assert(management_settings()->ble_tx == 0);
+    command(RR_SET_SETTINGS); request.length = 9;
+    rr_put32(request.payload, rr_settings_encode(&next)); rr_put32(request.payload + 4, control);
+    request.payload[8] = 3; assert(transact() == ESP_ERR_INVALID_ARG);
+    command(RR_SET_SETTINGS); request.length = 9;
+    request.payload[8] = 2; assert(transact() == ESP_OK && saved_tx == 2);
+    assert(management_settings()->ble_tx == 0);
+    command(RR_SET_SETTINGS); request.length = 8; assert(transact() == ESP_OK && s_saved_settings.ble_tx == 2);
+    assert(management_init() == ESP_OK && management_settings()->ble_tx == 2);
+    for (int level = 1; level >= 0; --level) {
+        command(RR_SET_SETTINGS); request.length = 9; request.payload[8] = (uint8_t)level;
+        assert(transact() == ESP_OK && management_init() == ESP_OK && management_settings()->ble_tx == level);
+    }
     uint64_t previous = saved_v2;
     command(RR_SET_SETTINGS); request.length = 8; rr_put32(request.payload + 4, 0x010000f8);
     assert(transact() == ESP_ERR_INVALID_ARG && saved_v2 == previous);

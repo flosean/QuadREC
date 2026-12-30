@@ -318,6 +318,12 @@ esp_err_t management_init(void)
         else if (err == ESP_ERR_NVS_NOT_FOUND) err = ESP_OK;
     }
     if (err == ESP_OK) {
+        err = nvs_get_u32(handle, "ble_tx", &setting);
+        if (err == ESP_ERR_NVS_NOT_FOUND) err = ESP_OK;
+        else if (err == ESP_OK && setting <= 2) s_settings.ble_tx = (uint8_t)setting;
+        else if (err == ESP_OK) err = ESP_ERR_INVALID_STATE;
+    }
+    if (err == ESP_OK) {
         size_t size = sizeof(s_layout);
         err = nvs_get_blob(handle, "osd_v1", &s_layout, &size);
         if (err == ESP_ERR_NVS_NOT_FOUND) err = ESP_OK;
@@ -508,7 +514,13 @@ static esp_err_t save_settings(rr_settings_t candidate)
     if (!rr_settings_valid(&candidate)) return ESP_ERR_INVALID_ARG;
     /* One NVS value prevents a power cut from mixing layout and control versions. */
     uint64_t combined = rr_settings_encode(&candidate) | ((uint64_t)rr_control_encode(&candidate) << 32);
-    esp_err_t err = save_u64("settings_v2", combined);
+    nvs_handle_t handle;
+    esp_err_t err = nvs_open("rotorrec", NVS_READWRITE, &handle);
+    if (err != ESP_OK) return err;
+    err = nvs_set_u64(handle, "settings_v2", combined);
+    if (err == ESP_OK && candidate.ble_tx != s_saved_settings.ble_tx)
+        err = nvs_set_u32(handle, "ble_tx", candidate.ble_tx);
+    err = commit_and_close(handle, err);
     if (err == ESP_OK) s_saved_settings = candidate;
     return err;
 }
@@ -573,7 +585,7 @@ static esp_err_t info(void)
         "\"pending_verify\":%u,\"updating\":%u,\"offset\":%lu,\"elf_sha256\":\"%s\","
         "\"settings_raw\":%lu,\"saved_settings_raw\":%lu,\"user_mode_id\":%u,\"osd_lines\":%u,"
         "\"osd_owned_lines\":%u,\"led_percent\":%u,\"low_battery_percent\":%u,\"link_paused\":%u,"
-        "\"control_raw\":%lu,\"saved_control_raw\":%lu,\"stop_delay_remaining\":%u,\"stop_storage_error\":%d,"
+        "\"tx\":%u,\"saved_tx\":%u,\"control_raw\":%lu,\"saved_control_raw\":%lu,\"stop_delay_remaining\":%u,\"stop_storage_error\":%d,"
         "\"telemetry_version\":1,\"gopro_controls\":1,\"action2_controls\":1,\"nano_capable\":1,\"osd_layout_version\":1,"
         "\"wifi_capable\":1,\"wifi_active\":%u,\"reset_capable\":1,\"reset_pending\":%lu,"
         "\"fast_ota\":1,\"ota_slot\":%u,\"diag_v\":1,\"profile_save_error\":%u,\"camera_busy\":%u,\"rec_test\":%u,\"dji_wake\":%u,\"wake_peer\":\"%s\"}",
@@ -586,6 +598,7 @@ static esp_err_t info(void)
         (unsigned long)rr_settings_encode(&s_settings), (unsigned long)rr_settings_encode(&s_saved_settings),
         s_settings.user_mode_id, s_settings.osd_lines, s_settings.owns_extra_lines ? 4 : 2,
         s_settings.led_percent, s_settings.low_battery_percent, s_settings.link_paused,
+        s_settings.ble_tx, s_saved_settings.ble_tx,
         (unsigned long)rr_control_encode(&s_settings), (unsigned long)rr_control_encode(&s_saved_settings),
         state.stop_delay_remaining, s_stop_storage, ground_wifi_active(), (unsigned long)rr_reset_pending(),
         (unsigned)esp_ota_get_running_partition()->subtype & 1U,
@@ -944,7 +957,7 @@ static esp_err_t execute(const rr_packet_t *p)
         return camera_controller_request_pairing();
     case RR_SET_SETTINGS: {
         rr_settings_t candidate;
-        if (p->length != 4 && p->length != 8) return ESP_ERR_INVALID_SIZE;
+        if (p->length != 4 && p->length != 8 && p->length != 9) return ESP_ERR_INVALID_SIZE;
         if (!rr_settings_decode(rr_u32(p->payload), &candidate)) return ESP_ERR_INVALID_ARG;
         if (p->length == 4) {
             candidate.hilight_user = s_saved_settings.hilight_user;
@@ -952,7 +965,8 @@ static esp_err_t execute(const rr_packet_t *p)
             candidate.action2_auto_video = s_saved_settings.action2_auto_video;
         }
         /* Legacy clients can edit old fields without resetting new control options. */
-        uint32_t control = p->length == 8 ? rr_u32(p->payload + 4) : rr_control_encode(&s_saved_settings);
+        candidate.ble_tx = p->length == 9 ? p->payload[8] : s_saved_settings.ble_tx;
+        uint32_t control = p->length >= 8 ? rr_u32(p->payload + 4) : rr_control_encode(&s_saved_settings);
         if (!rr_control_decode(control, &candidate)) return ESP_ERR_INVALID_ARG;
         return save_settings(candidate);
     }

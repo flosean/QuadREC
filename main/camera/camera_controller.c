@@ -7,6 +7,7 @@
 #include <stdbool.h>
 
 #include "esp_log.h"
+#include "esp_bt.h"
 #include "esp_random.h"
 #include "esp_timer.h"
 #include "nvs.h"
@@ -814,6 +815,16 @@ esp_err_t camera_controller_init(void)
     case CAMERA_PROTOCOL_DJI_NANO: result = dji_nano_init(); break;
     case CAMERA_PROTOCOL_GOPRO: result = gopro_init(management_settings()->gopro_auto_wake); break;
     default: result = ESP_ERR_INVALID_STATE; break;
+    }
+    if (result == ESP_OK) {
+        // Set defaults after BLE initialization, before any camera starts scanning.
+        const uint8_t tx = management_settings()->ble_tx;
+        const esp_power_level_t power = tx == 1 ? ESP_PWR_LVL_P3 : tx == 2 ? ESP_PWR_LVL_P15 : ESP_PWR_LVL_P9;
+        const esp_ble_power_type_t types[] = {ESP_BLE_PWR_TYPE_DEFAULT, ESP_BLE_PWR_TYPE_SCAN, ESP_BLE_PWR_TYPE_ADV};
+        for (unsigned i = 0; i < sizeof(types) / sizeof(types[0]); ++i) {
+            if (esp_ble_tx_power_set(types[i], power) != ESP_OK)
+                ESP_LOGW(TAG, "BLE TX power setting failed for type %d", types[i]);
+        }
     }
     s_phase = result == ESP_OK ? CAMERA_PHASE_IDLE : CAMERA_PHASE_SCAN_FAILED;
     s_initialized = result == ESP_OK;

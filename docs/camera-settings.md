@@ -25,6 +25,7 @@ QuadREC blocks changes, restarts and updates during recording, saving, a pending
 | Low camera battery | 0–100%. Set 0 to disable. | 0 |
 | Low recording time remaining | 0–3600 seconds. Set 0 to disable. | 0 |
 | Heads-up warnings | General heat and cold advisories. Critical errors stay visible. | On |
+| Bluetooth transmit power | Configurator → Recording → Camera link. Low (+3 dBm), Medium (+9 dBm) or High (+15 dBm). | Medium |
 | Link Pause | Disable the camera link across restarts. | Off |
 
 For [Osmo Nano](osmo-nano.md), wake the camera manually and select normal video. GoPro wake and HiLight settings do not apply.
@@ -116,6 +117,8 @@ python tools/rotorrec_manager.py --port COM7 --direct reset factory --confirm
 When finished, **power-cycle the FC** to restore MSP, OSD and USER control. Restarting only the ESP32 leaves the FC in passthrough.
 
 ## Storage and compatibility
+
+On supporting Flight builds, save and restart to apply Bluetooth power to the module’s connection default, scan and advertising. Camera transmit power and Wi-Fi are unchanged. The separate `ble_tx` key defaults to Medium on upgrade or factory reset. Clearing pairings keeps this choice.
 
 The module stores basic settings and recording controls together in `settings_v2`. It reads `settings_v1` only when the newer key is absent. If neither exists, it uses the defaults above. A corrupt or unsupported value produces a storage error and blocks BLE startup without erasing pairings. `INFO` reports both active and saved values so a pending restart or failed verification is visible.
 
