@@ -11,6 +11,11 @@
 - **Manual camera stop.** The [feedback logic](../components/quadrec_camera/camera/recording_feedback.c) cannot infer why recording stopped. The [host test](../tests/recording_feedback_test.c) expects `!REC STOPPED` to persist on the next idle report. Whether to clear it automatically after a manual stop remains undecided.
 - **Configurator 2.0.2.** Source changes cover stable updates for recognized prereleases (04a86a3), cancellable USB–TTL retries (f432f7c) and user actions during polling (7aa91cc). Confirm the deployed revision and repeat the [Configurator checks](testing.md#configurator) on hardware. The release results below cover the tagged build.
 
+## Flight 2.0.2
+
+- Verified all seven archives and the checksum file against the GitHub release. C3-Zero and C6 USB applications match their updates. The Mini R5 update retains the Mini R4 ID.
+- Native tests, 47 manager tests, 7 release-selection tests and 100 Node tests passed with the staged 2.0.2 catalog. Chrome and Edge passed simulated Web Serial and Wi-Fi tests. Hardware checks remain open above.
+
 ## Flight 2.0.1
 
 Pending means this release has no confirmed result for that check. Earlier hardware observations apply only to the builds tested.

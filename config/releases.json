@@ -1,7 +1,7 @@
 {
   "flight": {
-    "tag": "v2.0.1",
-    "checksums_sha256": "01617accd61c16b58ee56d52f9623b0e239748518f5492076d5dbf457abcb1c7"
+    "tag": "v2.0.2",
+    "checksums_sha256": "2faf97b60d28fa45ad695c63a9998e44ee8645ede06e0cbb3e7b56b2a5747222"
   },
   "remote": null
 }
