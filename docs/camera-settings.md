@@ -1,6 +1,6 @@
 # Camera settings, OSD and Link Pause
 
-This guide covers QuadREC v2.0.1. The settings and recording controls have passed software tests. The [verification log](verification-status.md) and [recording test plan](recording-completion-plan.md) identify the checks that still require hardware.
+See [Flight verification](verification-status.md) for results and [controls and indicators](testing.md#controls-and-indicators) for the hardware checks.
 
 ## Save settings
 
@@ -168,12 +168,3 @@ The default second line can show `LOW BAT 20%`. A 20% threshold triggers at or b
 Choose **Pause camera link** in the Python manager. The module saves the setting and restarts with BLE disabled. Scanning, reconnection, keepalive and recording control stop. Pairings survive power loss. The C3-Zero shows steady blue and the C6 displays `LINK PAUSE`.
 
 Choose **Resume camera link** or, outside maintenance, hold BOOT for at least 1.2 seconds but less than 8 seconds and release. The module saves the change before restarting. If saving fails, it stays paused. Return USER to inactive after restart. ARM and Combi use the current armed state and automatic start setting.
-
-## Hardware checks
-
-1. Verify USER1 and two-line OSD defaults. Change the settings, save and check them after a full power cycle. Compare C3 LED brightness at 5%, 25% and 100%.
-2. Switch from two to four lines and back. Check warning priority, line clearing and missing values. Compare readings with the camera in video, photo and slow motion.
-3. Cross warning thresholds in both directions. Include a valid 0% battery reading and a disconnect.
-4. Enable Link Pause in standby. Confirm BLE stays off and the OSD clears across restarts. Resume through the manager and BOOT separately. Check the saved camera and switch position before recording.
-
-See the [recording tests](recording-completion-plan.md) and [update and recovery tests](passthrough-audit.md).

@@ -20,7 +20,7 @@
 - Start and stop a test clip from Recording over USB. Check camera feedback and undo unsaved recording settings.
 - Use Expert mode at the bottom left of Device for direct USB–TTL setup and updates. The hosted installer also supports first installation and recovery with manual board selection.
 
-[Downloads](docs/build-and-flash.md#release-packages) · [Verification results](docs/verification-status.md)
+[Downloads](https://github.com/flosean/QuadREC/releases/tag/v2.0.0) · [Verification results](docs/verification-status.md)
 
 ## [Flight 1.5.6](https://github.com/flosean/QuadREC/releases/tag/v1.5.6) · 2026-12-29
 
@@ -28,4 +28,4 @@
 - The configurator reports transfer mode and elapsed time. A same-build reinstall verifies that the active boot slot changed.
 - Mini R5 uses the Mini R4 firmware ID and an OTA-only package. The brightness setting controls both LEDs.
 
-[Downloads](docs/build-and-flash.md#release-packages) · [Verification results](docs/verification-status.md)
+[Downloads](https://github.com/flosean/QuadREC/releases/tag/v1.5.6) · [Verification results](docs/verification-status.md)

@@ -1,10 +1,10 @@
-# QuadREC Flight 2.0.1 requirements
+# QuadREC Flight requirements
 
 Flight controls one camera over Bluetooth and reports the camera’s state to Betaflight. The [handheld Remote](remote.md) has its own controls, storage and firmware.
 
 ## Camera control
 
-- Include Action 2, DJI R SDK, GoPro and Osmo Nano in each [Flight build](build-and-flash.md). Store the selected protocol and a separate target per protocol. Start with Action 2.
+- Include Action 2, DJI R SDK, GoPro and Osmo Nano in each [Flight build](build-and-flash.md). Persist the selected protocol. Default to Action 2 and remember up to [five verified Action 2 cameras](action2.md#switching-between-cameras) in order of last use. A sixth verified camera replaces the least recently used entry. Keep one target for each other protocol.
 - Verify the selected address, address type and live camera status before saving a replacement. A failed pairing must preserve the existing profile. Report a failed save.
 - Require a valid camera state before issuing recording commands. Reject duplicate requests while busy. Confirm recording and saving from camera feedback. Show missing or stale data as unknown.
 - Reconnect to the saved target after a restart or loss of range. Link loss alone must never trigger STOP. Apply the [pending stop rules](camera-settings.md#changing-batteries) after reconnect or restart.
@@ -22,7 +22,7 @@ Flight controls one camera over Bluetooth and reports the camera’s state to Be
 
 - Store validated settings and report saved and active values separately. Preserve pairings during normal updates. Link Pause disables BLE and clears owned OSD lines.
 - Reject unsafe maintenance while armed or during recording, saving, unresolved commands and conflicting operations. Wi-Fi maintenance suspends FC and camera communication.
-- Validate the [board, image and layout](passthrough-plan.md) before selecting an update. Confirm the running version and build fingerprint after restart. Preserve USB recovery.
+- Validate the [board, image and layout](passthrough.md#board-and-package-identity) before selecting an update. Confirm the running version and build fingerprint after restart. Preserve USB recovery.
 
 ## Acceptance
 

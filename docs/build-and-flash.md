@@ -40,6 +40,8 @@ In an ESP-IDF PowerShell terminal, run the command for your board from the repos
 
 The `r4` profile builds the Mini R5 application. Use separate build directories. C6 downloads LVGL on the first build. C3 builds exclude LCD dependencies.
 
+Before reusing a build, check `project_name`, `target` and `project_version` in its `project_description.json` against the intended [board profile](architecture.md#board-builds) and version. A build directory can contain an older image. Verify the application ID and ELF fingerprint against the intended build before flashing. If you cannot confirm the match, rebuild from the intended source and verify again.
+
 To flash a C3-Zero from source, replace `COMxx` with the ESP32 port. For C6-LCD use `-Board c6`. Exit the monitor with **Ctrl+]**.
 
 ```powershell

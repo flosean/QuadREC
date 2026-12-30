@@ -117,8 +117,8 @@ Use [Tools → Update QuadREC firmware](../tools/web-configurator/README.md#upda
 Record the board, firmware fingerprint, FC and Betaflight versions, camera model and camera firmware. Check each combination separately. [Software results](verification-status.md) do not establish hardware acceptance.
 
 - [ ] Test startup with the camera on and off. Pair, cancel, deny and retry. Restart each device ten times and verify the saved target.
-- [ ] Run the [recording checks](recording-completion-plan.md), including BOOT, USER, camera buttons, delays, reconnects and file playback.
+- [ ] Run the [recording checks](testing.md#recording), including BOOT, USER, camera buttons, delays, reconnects and file playback.
 - [ ] Verify AUX ranges, OSD placement in the goggles, live telemetry and warnings. Check each physical display and LED.
 - [ ] Interrupt Bluetooth, UART and receiver input. Check for stale OSD text, missed stops or duplicate requests.
 - [ ] Check Link Pause, Wi-Fi expiry, reset scopes and saved settings after restart. Verify camera control after leaving passthrough.
-- [ ] Run the [update and recovery tests](passthrough-audit.md). Record power interruptions and recovery separately.
+- [ ] Run the [update and recovery tests](testing.md#updates-and-recovery). Record power interruptions and recovery separately.

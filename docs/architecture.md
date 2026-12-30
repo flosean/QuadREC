@@ -13,7 +13,7 @@ The root project builds QuadREC Flight. Its four ESP32-C3/C6 board profiles keep
 - The control task owns the camera list, touch gestures, REC intent and active session. It sends immutable requests to a BLE worker. A single Bluedroid client routes events for the selected peer. The link must drain before another peer can open.
 - The display task owns LVGL and I²C. It presents complete scene snapshots and sends touch coordinates tagged with the displayed revision. The physical REC path can run while the display is asleep.
 - The native simulator uses the same control state, input, scene, LVGL renderer and fonts. Its peer list, camera settings, time and radio events come from [simulation.c](../apps/remote/simulator/simulation.c).
-- The release configuration selects Flight and Remote separately. The current site serves Flight alone. See [the installer guide](../tools/web-installer/README.md).
+- Separate [release selections](../config/releases.json) allow Remote development without changing the Flight catalog. See the [installer guide](../tools/web-installer/README.md) for publication and rollback.
 
 ## Flight design
 
@@ -43,12 +43,15 @@ app_main
 
 ### Board builds
 
-Use `tools/passthrough.ps1 -Board` with one of the following profiles. Each has its own sdkconfig, build directory and OTA identity.
+The [build wrapper](../tools/passthrough.ps1) exposes three profiles. Use separate build directories and sdkconfig files to keep board settings and OTA identities aligned. See [build commands](build-and-flash.md#board-builds-and-first-usb-installation).
 
-| Profile | Board | Output |
+| Profile | Board | Hardware or image detail |
 | --- | --- | --- |
 | `c3` | C3-Zero | GPIO10 RGB via RMT |
 | `c6` | C6-LCD-1.47 | LVGL dashboard with context-sensitive BOOT hints |
+| `r4` | Mini R5 prototype | Mini R4 application ID, dual LEDs |
+
+[Root CMake](../CMakeLists.txt) also retains the legacy Mini R1 profile. It has no standard wrapper option or current [release package](build-and-flash.md#release-packages). The R5 uses the R4 identity so installed modules recognize compatible updates. Chip and flash capacity alone cannot distinguish it from C3-Zero.
 
 C3 builds exclude display dependencies. The C3-Zero wrapper delegates to the `c3` profile. UART1 runs at 115200 with board-specific pins.
 
@@ -77,7 +80,7 @@ C3 builds exclude display dependencies. The C3-Zero wrapper delegates to the `c3
 - The worker accepts replies only from the active connection and characteristic. It uses one bounded reassembly buffer for sequential requests and validates complete status TLVs before publishing a snapshot under a lock.
 - The shutter request is nonblocking to BOOT/Betaflight. It is sent once, with acknowledgement and subsequent actual-state confirmation. A timeout reconnects instead of blindly retrying.
 - Selects [one-byte or two-byte IDs](gopro.md#automatic-id-width-selection) from camera capabilities. The GENERAL group requires an explicit video, looping or slo-mo flatmode. Stale status blocks the shutter.
-- Saves the selected camera in a separate NVS namespace. Long BOOT hold clears that profile and its bond before discovery. Normal reconnection retains bonding and restores notifications.
+- The [GoPro adapter](../main/camera/gopro/gopro.c) keeps the saved address and bond during BOOT discovery so a failed replacement leaves the original camera available. It saves a replacement only after receiving camera status. Normal reconnection restores notifications.
 
 ### `components/quadrec_camera/camera/dji/dji_rs_sdk.*`
 
@@ -127,7 +130,7 @@ C3 builds exclude display dependencies. The C3-Zero wrapper delegates to the `c3
 - The standalone desktop pages use the same source modules via an import map. [build_configurator.py](../tools/build_configurator.py) collects the dependencies for each page. The ESP serves the main page and its modules directly. The separate Betaflight tool requires desktop USB.
 - Betaflight OSD placement uses the same coordinates for preview and overlap checks. Placement on the FC is independent of the four text templates stored on QuadREC. An unchanged preview cannot trigger an EEPROM save.
 
-See the [configurator review checklist](setup-review.md) for UI regression checks.
+See the [configurator review checklist](testing.md#configurator) for UI regression checks.
 
 ### `components/dji_camera_sdk`
 
@@ -151,4 +154,4 @@ Keep new protocol implementations behind the existing connect, explicit recordin
 
 ## Flight protocol identifiers
 
-Keep the device ID, application names, packet framing, Wi-Fi header and NVS keys consistent across firmware and tools. See [board identities and partition layouts](../tools/firmware_images.py) and the [management protocol](passthrough.md#developer-protocol-and-tests).
+The RotorREC to QuadREC rename in 1.5.1 preserved compatibility with installed devices. Keep the device ID, application names, packet framing, Wi-Fi header and NVS keys consistent across firmware and tools so existing settings and update packages remain usable. See [board identities and partition layouts](../tools/firmware_images.py) and the [management protocol](passthrough.md#developer-protocol-and-tests).

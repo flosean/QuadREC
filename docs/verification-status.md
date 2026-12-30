@@ -1,20 +1,38 @@
-# QuadREC Flight 2.0.1 verification
+# QuadREC Flight verification
 
 [Flight download checksums](https://github.com/flosean/QuadREC/releases/download/v2.0.1/SHA256SUMS.txt) · [Bench checklist](user-journey.md#7-hardware-acceptance-checklist) · [Remote verification](remote.md#software-verification)
 
+## Open checks and decisions
+
+- **Flight 2.0.1 hardware.** Use the [bench checklist](user-journey.md#7-hardware-acceptance-checklist) for each board and camera combination. Record [recovery](testing.md#updates-and-recovery) and [flight observations](testing.md#flight-observations) separately.
+- **Action 2 startup.** The cause of occasional first service discovery timeouts remains unconfirmed. Record the time from connection to standby separately from scan time. See the release observations below.
+- **Manual camera stop.** The [feedback logic](../components/quadrec_camera/camera/recording_feedback.c) cannot infer why recording stopped. The [host test](../tests/recording_feedback_test.c) expects `!REC STOPPED` to persist on the next idle report. Whether to clear it automatically after a manual stop remains undecided.
+- **Configurator after v2.0.1.** Source changes cover stable updates for recognized prereleases (04a86a3), cancellable USB–TTL retries (f432f7c) and user actions during polling (7aa91cc). Confirm the deployed revision and repeat the [Configurator checks](testing.md#configurator) on hardware. The release results below cover the tagged build.
+
 ## Flight 2.0.1
+
+Pending means this release has no confirmed result for that check. Earlier hardware observations apply only to the builds tested.
+
+| Hardware check | C3-Zero | C6-LCD | Mini R5 |
+| --- | --- | --- | --- |
+| Update on a physical board | Pending | Pending | USB–TTL verified on one board |
+| Action 2 reconnect with multiple saved cameras | Pending | Pending | Pending |
+| Record, stop, save and play back a clip | Pending | Pending | Pending |
+| Compare indicators and goggle OSD with the camera | Pending | Pending | Pending |
+| Recover after power loss during an update | Pending | Pending | Pending |
+| Flight observations | Pending | Pending | Pending |
 
 Flight builds cover the Mini R5 (R4 ID), C3-Zero and C6-LCD. Host tests cover profile migration and eviction, identity approval, reconnection, recording guards and switching between cameras. A simulated connection does not verify radio performance.
 
 All seven archives passed checksum and packaging checks. The staged site passed 93 web tests. A Mini R5 updated over USB–TTL from the diagnostic build to 2.0.1 and restarted into the other OTA slot. The running firmware fingerprint, settings, module identity and both saved Action 2 entries matched. This check did not exercise camera control.
 
-Action 2 bench testing during development showed that the first service request can time out even when the camera is already on. The module retries. Check standby on the ground and confirm recording on the camera before takeoff. This release does not include the diagnostic ATT recorder or the experimental fixed connection delay. The full [hardware checklist](user-journey.md#7-hardware-acceptance-checklist), including actual recording, saved clips, flight controller and OSD operation, remains open.
+Action 2 bench testing during development showed that the first service request can time out even when the camera is already on. The module retries. Check standby on the ground and confirm recording on the camera before takeoff. This release does not include the diagnostic ATT recorder or the experimental fixed connection delay.
 
 ## Flight 2.0.0
 
 The C3-Zero, C6-LCD and Mini R5 builds passed package and embedded web asset checks. The staged release passed 89 web tests, 58 Python tests and the native host suites. Chrome exercised simulated FC USB, Wi-Fi and USB–TTL sessions, including start and stop requests against the host management receiver. Installer tests simulated the serial device and checked all four Mini R5 write ranges.
 
-Physical acceptance is pending. Test USB–TTL installation, cold boot, direct updates, camera start and stop, saved clips and radio control using the [regression checklist](setup-review.md). The hardware observations below predate 2.0.0.
+Physical acceptance is pending. Test USB–TTL installation, cold boot, direct updates, camera start and stop, saved clips and radio control using the [regression checklist](testing.md#configurator). The hardware observations below predate 2.0.0.
 
 ## Earlier hardware observations
 
@@ -56,4 +74,4 @@ The observations below include development builds. Repeat them on the exact boar
 - The merged source built for C3-Zero, C6-LCD, Mini R1 and the Mini R4/R5 profile. Host tests cover camera sessions, switch logic, OSD, settings and interrupted updates. [Build and test instructions](build-and-flash.md#host-tests)
 - [GoPro](gopro.md) and [Osmo Nano](osmo-nano.md) have software coverage only. Pairing, recording, playback and reconnection require physical cameras.
 
-Use the [recording](recording-completion-plan.md) and [update](passthrough-audit.md) checks to record further hardware results. QuadREC Remote has its [own checklist](remote-bringup.zh-TW.md).
+Use the [recording](testing.md#recording) and [update](testing.md#updates-and-recovery) checks to record further hardware results. QuadREC Remote has its [own checklist](remote-bringup.zh-TW.md).

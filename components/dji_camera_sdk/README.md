@@ -6,7 +6,7 @@ Compared with [DJI revision 92fe23e5](https://github.com/dji-sdk/Osmo-GPS-Contro
 
 QuadREC builds the parts used by its three DJI adapters.
 
-- `ble/` handles discovery, saved targets and notification setup. Action 2 and Nano process their own DUML messages under `main/camera/dji`.
+- `ble/` handles discovery, saved targets and notification setup. [Shared DJI code](../quadrec_camera/camera/dji) handles DUML framing, Action 2 and the Nano session. The [Flight Nano adapter](../../main/camera/dji/dji_nano.c) connects that session to Flight.
 - `protocol/` and `utils/crc/` validate the R SDK frames for pairing, version, recording, status subscription and status reports.
 - `data/` separates command replies from camera approval. Each queue holds one message. Replies use fixed-size storage and status callbacks consume their input synchronously.
 - `logic/` manages the connection and supported commands. Application-level recording confirmation stays in the R SDK adapter.
