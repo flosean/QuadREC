@@ -5,6 +5,11 @@
 - QuadREC Remote adds a handheld ESP32-S3 controller and a Windows simulator. [Hardware verification](docs/remote-bringup.zh-TW.md) is pending.
 - Flight and Remote share camera protocols. [Separate release selections](config/releases.json) keep the public installer on the approved Flight build.
 
+## [Flight 2.0.3](https://github.com/flosean/QuadREC/releases/tag/v2.0.3) · 2026-12-31
+
+- Select **QuadREC Mini C3** in the configurator and Expert mode installer for dual-LED Mini boards. Compatible PCB revisions R5, R6 and R7 share one firmware profile.
+- Use `QuadREC-2.0.3-mini-c3-update.zip` for Mini updates. The firmware keeps the existing OTA identity so installed modules can update directly. Older releases retain their original filenames.
+
 ## [Flight 2.0.2](https://github.com/flosean/QuadREC/releases/tag/v2.0.2) · 2026-12-30
 
 - Choose Low (+3 dBm), Medium (+9 dBm) or High (+15 dBm) under **Recording → Camera link → Bluetooth transmit power**. Save and restart to apply. Upgrades keep the previous +9 dBm default.

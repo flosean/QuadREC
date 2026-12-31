@@ -55,7 +55,7 @@ Use a bench setup with propellers removed. Record the board, camera firmware, FC
 | Request a setting change during a status refresh | The action waits for the read to finish. Check the saved value after reconnecting. |
 | Connect a recognized prerelease with a matching stable update in the hosted catalog | Check that the stable update is offered for the correct board. |
 | Choose Flash blank board and select the printed model | Download pins match the model. A wrong chip or flash size blocks installation. Cancel releases the adapter without writing flash. |
-| Install on each spare board and restart on the setup pins | Confirm four verified writes, then check the reported model and version through the direct connection. Test C3-Zero and Mini R5 separately. |
+| Install on each spare board and restart on the setup pins | Confirm four verified writes, then check the reported model and version through the direct connection. Test C3-Zero and QuadREC Mini C3 separately. |
 | Change the USER assignment, then start and stop a test clip over USB | Each action waits for confirmation. The camera saves one playable clip. The draft survives and no restart occurs. |
 | Choose Undo changes in Recording | The saved USER assignment returns. The OSD draft stays intact. |
 | Open Recording over Wi-Fi or with older firmware | The test button is disabled with an explanation. |
@@ -77,14 +77,14 @@ Record the board, firmware fingerprint, flight controller, Betaflight version, U
 
 - [Management tests](../tests/management_test.c) simulate storage and OTA operations. Check fragmented frames, CRC errors, duplicate requests, incorrect offsets, write failures and session expiry.
 - [Web protocol tests](../tests/test_web_configurator.mjs) cover speed negotiation, compressed blocks, cancellation, lost replies, boot fingerprints and slot verification.
-- [Release tests](../tests/test_release_selection.py) cover independent Flight and Remote releases. Missing or mismatched Mini R5 packages must block staging. The [installer tests](../tests/test_online.mjs) check USB board selection.
+- [Release tests](../tests/test_release_selection.py) cover independent Flight and Remote releases. Verify both Mini C3 filename conventions and block missing or mismatched packages. The [installer tests](../tests/test_online.mjs) check USB board selection.
 
 ### Bench checks
 
 | Action | Expected result |
 | --- | --- |
 | Update through FC USB twice | Both slots boot in turn. Each verified version and ELF fingerprint matches its package. Saved settings and camera targets remain available. |
-| Reinstall a matching Mini R5 build | The slot changes. The application fingerprint stays the same. A failed restart cannot report success. |
+| Reinstall a matching QuadREC Mini C3 build | The slot changes. The application fingerprint stays the same. A failed restart cannot report success. |
 | Compare standard and negotiated USB transfers | MSP remains at 115200. Record actual speed, compression and elapsed time through reboot verification. |
 | Cancel before commit or disconnect during transfer | The active slot stays selected. A fresh attempt starts from the beginning. |
 | Lose the final response | Reconnect and read the running image and slot before deciding whether a retry is needed. |

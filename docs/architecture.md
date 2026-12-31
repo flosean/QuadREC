@@ -49,9 +49,9 @@ The [build wrapper](../tools/passthrough.ps1) exposes three profiles. Use separa
 | --- | --- | --- |
 | `c3` | C3-Zero | GPIO10 RGB via RMT |
 | `c6` | C6-LCD-1.47 | LVGL dashboard with context-sensitive BOOT hints |
-| `r4` | Mini R5 prototype | Mini R4 application ID, dual LEDs |
+| `mini-c3` | QuadREC Mini C3 | Dual LEDs, OTA ID `rotorrec_c3_mini_r4` |
 
-[Root CMake](../CMakeLists.txt) also retains the legacy Mini R1 profile. It has no standard wrapper option or current [release package](build-and-flash.md#release-packages). The R5 uses the R4 identity so installed modules recognize compatible updates. Chip and flash capacity alone cannot distinguish it from C3-Zero.
+[Root CMake](../CMakeLists.txt) also retains the separate Mini R1 profile. It has no standard wrapper option or current [release package](build-and-flash.md#release-packages). The dual-LED Mini C3 keeps the same application ID across compatible PCB revisions because installed modules compare it during OTA. Chip and flash capacity alone cannot distinguish the Mini C3 from C3-Zero.
 
 C3 builds exclude display dependencies. The C3-Zero wrapper delegates to the `c3` profile. UART1 runs at 115200 with board-specific pins.
 

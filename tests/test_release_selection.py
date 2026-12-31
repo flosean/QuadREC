@@ -44,7 +44,7 @@ def fixture(board, version):
             "ota_data_initial.bin": b"\xff" * 8192}
 
 
-def release(root, tag, r5_board=None):
+def release(root, tag, r5_board=None, mini_key="r5"):
     folder = root / tag
     folder.mkdir()
     remote = tag.startswith("remote-")
@@ -63,8 +63,8 @@ def release(root, tag, r5_board=None):
     if r5_board:
         b = BOARDS[r5_board]
         data = fixture(b, version)
-        files[prefix + "r5-update.zip"] = archive({"manifest.json": json.dumps(validate(b, version, data)),
-                                                    "app.bin": data[b.name + ".bin"]})
+        files[prefix + mini_key + "-update.zip"] = archive({
+            "manifest.json": json.dumps(validate(b, version, data)), "app.bin": data[b.name + ".bin"]})
     files["SHA256SUMS.txt"] = "".join(f"{sha(data)}  {name}\n" for name, data in files.items()).encode()
     info = {"tag_name": tag, "html_url": f"https://github.com/{pages.REPO}/releases/tag/{tag}",
             "draft": False, "prerelease": False, "assets": []}
@@ -138,6 +138,24 @@ class Releases(unittest.TestCase):
         self.assertFalse(any("/r5/" in k for k in older))
         self.assertEqual({k: v for k, v in both.items() if k.startswith("remote/")},
                          {k: v for k, v in older.items() if k.startswith("remote/")})
+
+    def test_mini_c3_filename_keeps_installed_identity_and_download_route(self):
+        for version, key in (("2.0.2", "r5"), ("2.0.3", "mini-c3")):
+            flight = release(self.root, "v" + version, r5_board="r4", mini_key=key)
+            staged = self.build("stage-" + version, flight)
+            manifest = json.loads(staged["firmware/latest.json"])
+            mini = manifest["boards"]["rotorrec_c3_mini_r4"]
+            package = (flight[1] / f"QuadREC-{version}-{key}-update.zip").read_bytes()
+            self.assertEqual(staged[f"firmware/{version}/r5/update.zip"], package)
+            self.assertEqual(mini["update.zip"]["sha256"], sha(package))
+
+    def test_new_mini_packages_require_new_filename_and_original_identity(self):
+        for tag, board, key in (("v2.0.3", "r4", "r5"), ("v2.0.4", "c3", "mini-c3"),
+                                ("v2.0.5", "r1", "mini-c3")):
+            flight = release(self.root, tag, r5_board=board, mini_key=key)
+            with self.subTest(tag=tag), self.assertRaises(ValueError):
+                self.build("rejected", flight)
+            self.assertFalse((self.root / "rejected").exists())
 
     def test_missing_or_wrong_mini_package_blocks_deployment(self):
         for tag, wrong in (("v1.5.6", None), ("v1.5.7", "c3"), ("v1.5.8", "remote")):

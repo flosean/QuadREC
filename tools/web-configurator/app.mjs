@@ -129,7 +129,7 @@ const boards = {
   rotorrec_esp32c3: ['ESP32-C3-Zero', 0, 1],
   rotorrec_esp32c6: ['ESP32-C6-LCD-1.47', 18, 19],
   rotorrec_c3_mini_r1: ['C3 Mini R1', 21, 20],
-  rotorrec_c3_mini_r4: ['Mini R5 (R4 ID)', 21, 20],
+  rotorrec_c3_mini_r4: ['QuadREC Mini C3', 21, 20],
 };
 const cameraNames = ['', 'DJI R SDK', 'DJI Action 2', 'GoPro', 'DJI Osmo Nano'];
 const cameraNotes = ['', 'Action 4, Action 5 Pro, Action 6 and Osmo 360.', 'Wake Action 2 manually.',
@@ -906,7 +906,8 @@ $('package').addEventListener('change', () => run(async () => {
     pkg = await loadPackage(new Uint8Array(await file.arrayBuffer()));
   }
   catch (error) { $('package-info').textContent = 'Package verification failed. Select a valid QuadREC update ZIP.'; throw error; }
-  const m = pkg.metadata; $('package-info').textContent = `${m.board} · v${m.version} · ${(m.size / 1024).toFixed(1)} KiB · SHA-256 verified`;
+  const m = pkg.metadata;
+  $('package-info').textContent = `${boards[m.board][0]} · v${m.version} · ${(m.size / 1024).toFixed(1)} KiB · SHA-256 verified`;
   const problem = current && updateProblem(pkg, current);
   result(problem || 'Package contents, manifest and hash verified. The module is checked again before writing.', problem ? 'error' : 'success');
 }, false));

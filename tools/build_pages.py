@@ -53,7 +53,8 @@ def stage_release(channel, pin, source, root):
           "Expected the approved stable tag " + tag)
     names = [prefix + chip + "-" + kind + ".zip" for chip in boards for kind in ("usb", "update")]
     version_tuple = tuple(map(int, version.split(".")))
-    mini = prefix + "r5-update.zip"
+    # Published checksums through 2.0.2 pin the original filename.
+    mini = prefix + ("r5-update.zip" if version_tuple <= (2, 0, 2) else "mini-c3-update.zip")
     if not remote and version_tuple >= (1, 5, 6):
         names.append(mini)
     configurator = prefix + "configurator.zip"
@@ -105,7 +106,7 @@ def stage_release(channel, pin, source, root):
                 (dest / name).write_bytes(data)
         manifest["boards"][board.name] = result
     if mini in files:
-        # R5 keeps the Mini R4 application identity. Never offer it by USB chip ID.
+        # Keep the installed OTA identity and the existing hosted download path.
         board = BOARDS["r4"]
         update = files[mini]
         identity = verify_update(board, version, update)

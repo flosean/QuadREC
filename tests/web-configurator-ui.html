@@ -346,6 +346,9 @@ try {
     $('free-space').textContent === '0 MB' && $('time-left').textContent === 'Unknown'), 'module maintenance and missing readings stay distinct');
   state.board = 'rotorrec_esp32c6'; await click('refresh');
   check($('pin-tx').textContent === 'TX · GPIO18' && $('pin-rx').textContent === 'RX · GPIO19', 'C6 wiring guide');
+  state.board = 'rotorrec_c3_mini_r4'; await click('refresh');
+  check($('board').textContent === 'QuadREC Mini C3' && $('pin-board').textContent === 'QuadREC Mini C3' &&
+    $('pin-tx').textContent === 'TX · GPIO21' && $('pin-rx').textContent === 'RX · GPIO20', 'Mini C3 name and wiring');
   state.board = 'rotorrec_esp32c3'; await click('refresh');
   $('camera-toggle').click();
   check(!$('camera-panel').hidden && $('camera-toggle').getAttribute('aria-expanded') === 'true', 'camera settings expand');
@@ -626,6 +629,12 @@ try {
   $('firmware-section').open = true;
   await selectFile(new File(['invalid'], 'bad.zip'));
   check(!$('disconnect').disabled && $('flash').disabled, 'invalid local package preserves device connection');
+  const miniImage = image.slice();
+  miniImage.set(utf8.encode('rotorrec_c3_mini_r4'), 80);
+  const miniMeta = await imageMetadata(miniImage);
+  await selectFile(zipFile([['manifest.json', utf8.encode(JSON.stringify(miniMeta))], ['app.bin', miniImage]]));
+  check($('flash').disabled && $('package-info').textContent.startsWith('QuadREC Mini C3 · '),
+    'Mini C3 package name is visible and cannot be flashed to C3-Zero');
   await selectFile(file); check(!$('flash').disabled && $('package-info').textContent.includes('SHA-256'), 'valid ZIP enables flash after validation');
   state.capacity = 1024; await click('refresh');
   check($('flash').disabled && $('package-error').textContent.includes('capacity') && !$('disconnect').disabled,

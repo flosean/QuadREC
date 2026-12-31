@@ -40,7 +40,7 @@ esp_err_t status_led_init(void)
     if (result == ESP_OK) result = configure_output(red_pin, red_channel);
     if (result != ESP_OK) return result;
     ready = true;
-    ESP_LOGI("STATUS_LED", "Mini R4: green GPIO4, red GPIO10, active-high PWM");
+    ESP_LOGI("STATUS_LED", "QuadREC Mini C3, green GPIO4, red GPIO10, active-high PWM");
     return ESP_OK;
 }
 
@@ -55,7 +55,7 @@ static esp_err_t update_channel(ledc_channel_t channel, uint8_t duty)
 
 void status_led_set_rgb(uint8_t red, uint8_t green, uint8_t blue)
 {
-    (void)blue; /* Mini R4 has two discrete channels. */
+    (void)blue; /* QuadREC Mini C3 has two discrete channels. */
     if (!ready || (red == last_red && green == last_green)) return;
     esp_err_t result = update_channel(red_channel, red);
     if (result == ESP_OK) result = update_channel(green_channel, green);

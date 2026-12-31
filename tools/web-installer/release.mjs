@@ -8,10 +8,10 @@ export const boards = [
   { id: 'rotorrec_esp32c6', key: 'c6', chip: 'ESP32-C6', chipId: 13, size: '8MB', capacity: 0x3f0000, name: 'Waveshare ESP32-C6-LCD-1.47' },
 ];
 
-// USB chip and capacity cannot distinguish a Mini R5 from a C3-Zero.
+// USB chip and capacity cannot distinguish a QuadREC Mini C3 from a C3-Zero.
 // Require a protocol identity or explicit selection in the TTL installer.
 export const updateBoards = [...boards,
-  { ...boards[0], id: 'rotorrec_c3_mini_r4', key: 'r5', name: 'QuadREC Mini R5 (R4 ID)' },
+  { ...boards[0], id: 'rotorrec_c3_mini_r4', key: 'r5', name: 'QuadREC Mini C3' },
 ];
 
 const stable = /^(0|[1-9]\d{0,5})\.(0|[1-9]\d{0,5})\.(0|[1-9]\d{0,5})$/;

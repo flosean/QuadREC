@@ -1,4 +1,4 @@
-# Set up and use QuadREC Flight 2.0.2
+# Set up and use QuadREC Flight 2.0.3
 
 Remove the propellers. Keep the flight controller (FC) disarmed and the camera in view. Start with a charged camera in video mode. Record a short clip on the camera itself to check storage and playback.
 
@@ -15,7 +15,7 @@ Disconnect power. Follow the [pin table for your board](betaflight-setup.md#defa
 ## 2. Install the ESP32 firmware
 
 - **New C3-Zero or C6-LCD** — Connect the ESP32 by USB. Open the [installer](https://flosean.github.io/QuadREC/install.html) in desktop Chrome or Edge, choose **Detect ESP32** and confirm the printed model. Wait for verification and restart. Check the LED or LCD.
-- **Mini R5** — Use [Expert mode](../tools/web-configurator/README.md#expert-mode) for first installation via USB–TTL. Use the R5 update through FC USB or the adapter. The device reports the Mini R4 ID. Never select a C3-Zero image.
+- **QuadREC Mini C3** — Use [Expert mode](../tools/web-configurator/README.md#expert-mode) for first installation via USB–TTL. Use the [Mini C3 update](build-and-flash.md#release-packages) through FC USB or the adapter. Never select a C3-Zero image.
 - **Already installed** — Continue with Betaflight setup. For manual installation, see [packages and builds](build-and-flash.md).
 
 ## 3. Configure Betaflight
@@ -87,7 +87,7 @@ Disarm and confirm the camera has stopped before maintenance. Known armed, fails
 
 Storage, mode, temperature and time warnings can replace the main status. A tilde marks estimated elapsed time on Action 2. Unavailable telemetry appears as unknown.
 
-Check the [C3-Zero LED](esp32-c3-zero.md#controls) or the C6 display. On Mini R5, steady red and green together indicate Link Pause.
+Check the [C3-Zero LED](esp32-c3-zero.md#controls) or the C6 display. On QuadREC Mini C3, steady red and green together indicate Link Pause.
 
 Record a separate clip with BOOT, USER and the camera button. Stop, wait for saving to finish and play back each file.
 

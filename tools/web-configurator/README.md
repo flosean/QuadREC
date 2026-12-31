@@ -1,6 +1,6 @@
 # QuadREC Configurator
 
-Open the [configurator](https://flosean.github.io/QuadREC/) in desktop Chrome or Edge. For offline use, extract the [Flight 2.0.2 desktop ZIP](https://github.com/flosean/QuadREC/releases/download/v2.0.2/QuadREC-2.0.2-configurator.zip) and open `index.html`. Keep `bf-setup.html` beside it. The desktop ZIP cannot be flashed to a module.
+Open the [configurator](https://flosean.github.io/QuadREC/) in desktop Chrome or Edge. For offline use, extract the [Flight 2.0.3 desktop ZIP](https://github.com/flosean/QuadREC/releases/download/v2.0.3/QuadREC-2.0.3-configurator.zip) and open `index.html`. Keep `bf-setup.html` beside it. The desktop ZIP cannot be flashed to a module.
 
 | Task | Connection |
 | --- | --- |
@@ -15,13 +15,13 @@ On the Device page, select **Expert mode** at the bottom left to work without th
 
 | Board | Setup and updates · board TX / RX | First installation · board TX / RX |
 | --- | --- | --- |
-| Mini R5 · 4 MB | GPIO21 / GPIO20 | GPIO21 / GPIO20 |
+| QuadREC Mini C3 · 4 MB | GPIO21 / GPIO20 | GPIO21 / GPIO20 |
 | C3-Zero · 4 MB | GPIO0 / GPIO1 | GPIO21 / GPIO20 |
 | C6-LCD · 8 MB | GPIO18 / GPIO19 | GPIO16 / GPIO17 |
 
 Connect board TX to adapter RX and board RX to adapter TX. The setup column assumes default UART direction. Download pins are fixed.
 
-- **Running QuadREC** — Start with BOOT released. Choose **Connect to board** and select the adapter. The hosted configurator opens at 115200 baud. Updates in **Tools** use compression and test 921600 baud on compatible firmware. If the speed probe times out, the configurator checks communication at 115200 before writing. After restart it verifies the firmware at 115200. The 2.0.2 desktop ZIP supports the same transfer mode.
+- **Running QuadREC** — Start with BOOT released. Choose **Connect to board** and select the adapter. The hosted configurator opens at 115200 baud. Updates in **Tools** use compression and test 921600 baud on compatible firmware. If the speed probe times out, the configurator checks communication at 115200 before writing. After restart it verifies the firmware at 115200. The 2.0.3 desktop ZIP supports the same transfer mode.
 - **Blank board or recovery** — On the hosted site, choose **Flash blank board**. Select the physical model and adapter. Keep the adapter plugged in. Hold BOOT while resetting or powering up the board, then release BOOT. Check the label before confirming installation. Both C3 boards report the same chip and capacity. After verification, turn off power, switch to the setup pins and start with BOOT released.
 
 The installer connects at 115200 baud and tests 921600 before writing. If the speed test fails, it returns to 115200. Repeat the BOOT sequence if prompted. The progress bar shows compressed transfer speed and estimated transfer time. Wait for verification to finish. If a fast write fails, choose **Retry at 115200 baud** and confirm again. For another board, check the model and choose **Use same adapter**.
@@ -91,7 +91,7 @@ Keep **Device → Module → Wiring guide** on **Auto** unless cold-start detect
 Save any drafts and keep power connected through verification. Use the package for the detected board.
 
 - **Online** — Connect through FC USB and open **Tools → Update QuadREC firmware**. Check the board and version, then select **Update to v…** when available.
-- **Mini R5** — The Mini R4 ID is expected. For the matching published build, choose **Reinstall v2.0.2**. Use the R5 package for local updates.
+- **QuadREC Mini C3** — For the matching published build, choose **Reinstall v2.0.3**. The 2.0.3 release lists the Mini C3 update as `QuadREC-2.0.3-mini-c3-update.zip`. Older configurators show “Mini R5 (R4 ID)”.
 - **Local ZIP** — Verify the [update package](../../docs/build-and-flash.md#release-packages) against `SHA256SUMS.txt`. Keep it zipped. Select **Install local update** online or **Start update** in the offline or Wi-Fi configurator.
 
 Leave Betaflight MSP at **115200**. The web configurator compresses USB transfers and switches to 921600 baud when supported. For a fixed-speed uncompressed transfer, enable **Use standard USB updates** under **Wiring and reconnection help** (**First installation or reconnecting?** offline) before connecting.

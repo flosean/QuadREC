@@ -18,7 +18,7 @@ The desktop [OSD placement tool](../tools/web-configurator/README.md) reads the 
 | --- | --- | --- |
 | ESP32-C6-LCD-1.47 | GPIO18 | GPIO19 |
 | ESP32-C3-Zero | GPIO0 | GPIO1 |
-| Mini R5 prototype (R4 ID) | GPIO21 | GPIO20 |
+| QuadREC Mini C3 | GPIO21 | GPIO20 |
 
 Connect GND to GND. C3 GPIO18/19 are USB pins and must not use the C6 wiring. See [C3 wiring](esp32-c3-zero.md).
 
@@ -36,7 +36,7 @@ QuadREC checks the two module signal pins on every boot. It keeps the board's pi
 | --- | --- | --- |
 | C3-Zero | GP0 / GP1 | GP1 / GP0 |
 | C6-LCD-1.47 | GPIO18 / GPIO19 | GPIO19 / GPIO18 |
-| Mini R1, R4 and R5 | GPIO21 / GPIO20 | GPIO20 / GPIO21 |
+| QuadREC Mini C3 and legacy Mini R1 | GPIO21 / GPIO20 | GPIO20 / GPIO21 |
 
 QuadREC starts with both pins as inputs and checks how they respond to weak pull resistors. Three consistent samples select a candidate. Camera automation and OSD still require a supported MSP API and a Betaflight identity. The module keeps the selected direction after a successful handshake through link loss and maintenance. It checks again at the next boot. Disconnect power before changing wires.
 

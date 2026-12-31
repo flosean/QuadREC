@@ -130,7 +130,13 @@ test('reject changed device state before the automatic update begins', async () 
 });
 
 const site = process.env.ROTORREC_PAGES;
-test('R5 OTA uses the Mini R4 protocol identity and stays outside USB detection', { skip: !site }, async t => {
+test('QuadREC Mini C3 has a stable name across PCB revisions and requires explicit selection', () => {
+  const mini = updateBoards.find(b => b.id === 'rotorrec_c3_mini_r4');
+  assert.equal(mini.name, 'QuadREC Mini C3');
+  assert.ok(!boards.includes(mini));
+});
+
+test('Mini C3 OTA uses the Mini R4 protocol identity and stays outside USB detection', { skip: !site }, async t => {
   const r5 = updateBoards.find(b => b.key === 'r5');
   assert.equal(r5.id, 'rotorrec_c3_mini_r4');
   assert.ok(!boards.includes(r5));

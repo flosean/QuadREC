@@ -24,7 +24,7 @@ elseif(IDF_TARGET STREQUAL "esp32c3")
         list(APPEND app_sources "platform/status_led.c")
     endif()
 else()
-    message(FATAL_ERROR "Supported boards: ESP32-C6-LCD-1.47, ESP32-C3-Zero and C3 Mini R1/R4")
+    message(FATAL_ERROR "Supported boards include ESP32-C6-LCD-1.47, ESP32-C3-Zero, QuadREC Mini C3 and legacy Mini R1.")
 endif()
 
 idf_component_register(

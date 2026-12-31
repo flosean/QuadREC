@@ -71,7 +71,13 @@ python tools/rotorrec_manager.py pack build-passthrough-c3/rotorrec_esp32c3.bin 
 python tools/rotorrec_manager.py --port COM7 --uart 2 update build-passthrough-c3/quadrec-c3-update.zip
 ```
 
-For C6 use `build-passthrough-c6/rotorrec_esp32c6.bin`. Only matching QuadREC app images are accepted. A ZIP contains exactly `manifest.json` and `app.bin`; the manifest includes board, protocol/layout versions, file size, SHA-256 and ELF fingerprint. These checks detect corruption/mismatch; they are not a publisher signature. Use trusted local build/release files.
+For C6 use `build-passthrough-c6/rotorrec_esp32c6.bin`. For QuadREC Mini C3, use the version in the application image for `X.Y.Z`.
+
+```sh
+python tools/rotorrec_manager.py pack build-passthrough-mini-c3/rotorrec_c3_mini_r4.bin QuadREC-X.Y.Z-mini-c3-update.zip
+```
+
+Only matching QuadREC app images are accepted. A ZIP contains exactly `manifest.json` and `app.bin`. The manifest includes board, protocol and layout versions, file size, SHA-256 and ELF fingerprint. These checks detect corruption and mismatches. Verify the source separately.
 
 ## Board and package identity
 
@@ -79,7 +85,7 @@ For C6 use `build-passthrough-c6/rotorrec_esp32c6.bin`. Only matching QuadREC ap
 | --- | --- | --- | --- |
 | C3-Zero | 4 MiB | `0x1f0000` | USB and update |
 | C6-LCD | 8 MiB | `0x3f0000` | USB and update |
-| Mini R5 with Mini R4 ID | 4 MiB | `0x1f0000` | Update only |
+| QuadREC Mini C3 (`rotorrec_c3_mini_r4`) | 4 MiB | `0x1f0000` | Update only |
 
 The [C3](../config/partitions-c3.csv) and [C6](../config/partitions-c6.csv) tables place NVS at `0x9000`, OTA data at `0xf000` and the first app at `0x20000`. A matching chip and capacity cannot distinguish a Mini from a C3-Zero. Validate the application identity too.
 
