@@ -5,6 +5,13 @@
 - QuadREC Remote adds a handheld ESP32-S3 controller and a Windows simulator. [Hardware verification](docs/remote-bringup.zh-TW.md) is pending.
 - Flight and Remote share camera protocols. [Separate release selections](config/releases.json) keep the public installer on the approved Flight build.
 
+## [Flight 2.0.4](https://github.com/flosean/QuadREC/releases/tag/v2.0.4) · 2026-12-31
+
+- Recover from USB loss and stalled writes. Betaflight setup clears stale previews on disconnect and stops further writes if a save is interrupted.
+- Report Wi-Fi session conflicts immediately, renew an expired token once and avoid duplicate reads when **Refresh status** overlaps an automatic check.
+- Warn about unsaved edits before disconnecting. Clear old success messages after edits and flag USER assignments reserved for GoPro HiLight.
+- Skip unchanged OSD saves and restarts. Leave untouched hidden lines alone when previewing the two-line Betaflight preset.
+
 ## [Flight 2.0.3](https://github.com/flosean/QuadREC/releases/tag/v2.0.3) · 2026-12-31
 
 - Select **QuadREC Mini C3** in the configurator and Expert mode installer for dual-LED Mini boards. Compatible PCB revisions R5, R6 and R7 share one firmware profile.

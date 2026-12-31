@@ -28,7 +28,7 @@ function showPage() {
     else link.removeAttribute('aria-current');
   }
   if (target instanceof HTMLDetailsElement) target.open = true;
-  if (!busy && $('result').classList.contains('success')) $('result').hidden = true;
+  if (!busy) hideSuccess();
   renderControls();
   if (target instanceof HTMLDetailsElement && target.offsetParent) target.scrollIntoView({block: 'start'});
   else window.scrollTo(0, 0);
@@ -50,6 +50,9 @@ function result(message, type = '') {
   $('result').className = type;
   log(message);
 }
+function hideSuccess() {
+  if ($('result').classList.contains('success')) $('result').hidden = true;
+}
 
 const presets = new Map([
   ['Default', ''], ['Status', '{state}'], ['Battery', '{battery}'], ['Elapsed', '{elapsed}'],
@@ -69,23 +72,36 @@ layoutInputs.forEach((input, i) => {
       const next = input.value.slice(0, input.selectionStart) + preset.value + input.value.slice(input.selectionEnd);
       if (next.length <= input.maxLength) input.setRangeText(preset.value, input.selectionStart, input.selectionEnd, 'end');
       input.focus();
-      renderLayout();
+      editLayout();
       if (next.length > input.maxLength) $('clip-hint').textContent = 'Line ' + (i + 1) + ' is full. Shorten it before inserting this field.';
       return;
     }
     const value = presets.get(preset.value);
     if (value === null) { input.focus(); input.select(); return; }
     input.value = value;
-    renderLayout();
+    editLayout();
   };
-  input.oninput = renderLayout;
+  input.oninput = editLayout;
 });
 $('scenario').onchange = renderLayout;
 for (const button of $('line-buttons').children) button.onclick = () => {
   $('osd').value = button.dataset.count;
-  renderLayout();
+  editLayout();
 };
 
+function editLayout() {
+  hideSuccess();
+  renderLayout();
+}
+function layoutChanges() {
+  if (current?.osd_layout_version !== 1) return {changed: false, restart: false};
+  const active = current.settings_raw === undefined ? null : decodeSettings(current.settings_raw).osd_lines;
+  const saved = active && savedSettings(current).osd_lines;
+  const changed = (saved !== null && Number($('osd').value) !== saved) ||
+    layoutInputs.some((input, i) => input.value !== current.saved_osd_layout[i]);
+  const restart = active !== saved || current.osd_layout.some((line, i) => line !== current.saved_osd_layout[i]);
+  return {active, changed, restart};
+}
 function renderLayout() {
   const count = Number($('osd').value);
   for (const button of $('line-buttons').children)
@@ -112,14 +128,22 @@ function renderLayout() {
   });
   setText('osd-preview', preview.slice(0, count).map(row => row.text ?? 'Invalid field').join('\n'));
   setText('clip-hint', notes.join('\n'));
-  const active = current?.settings_raw === undefined ? null : decodeSettings(current.settings_raw).osd_lines;
-  setText('layout-state', active ? 'On module · ' + active + ' lines / Preview · ' + count +
-    ' lines. Save to apply the line count and templates together.' : '');
+  const {active, changed, restart} = layoutChanges();
+  $('save-layout').disabled = $('layout-controls').disabled || !!current?.camera_busy || (!changed && !restart);
+  setText('layout-state', (active ? 'On module · ' + active + ' lines / Preview · ' + count + ' lines.' : '') +
+    (changed ? ' Unsaved changes.' : restart ? ' Restart to apply saved layout.' : ''));
   setText('lines-hint', current?.osd_layout_version === 1 ? '' : 'Position Custom Messages 1–' + count + ' in Betaflight.');
 }
 
 function policy() {
   return settingsPolicy(current, Number($('camera').value), Number($('record-mode').value), $('auto-stop').checked);
+}
+function switchConflict(options) {
+  if (current?.settings_raw === undefined) return '';
+  // A hidden HiLight selector is not part of the write. Its saved USER is still reserved.
+  const tag = options.tag ? Number($('hilight-user').value) : savedSettings(current).hilight_user;
+  return tag + 39 === Number($('user').value) ?
+    'USER' + tag + ' is reserved for GoPro HiLight. Choose a different USER for recording.' : '';
 }
 function showField(id, visible) {
   $(id).closest('label').hidden = !visible;
@@ -316,7 +340,6 @@ function renderControls() {
   setText('camera-info', cameraNotes[selected] || '');
   $('wiring-link').hidden = !current;
   if (current) wiringPreview();
-  $('save-layout').disabled = locked;
   $('save-camera').disabled = locked || !options.changed || !selected || (selected === NANO && $('nano-option').disabled);
   $('save-camera').hidden = !options.changed;
   $('settings-controls').disabled = readOnly || options.changed || current?.settings_raw === undefined;
@@ -349,10 +372,11 @@ function renderControls() {
   showField('ble-tx', current?.tx !== undefined);
   showField('gopro-auto-wake', options.gopro);
   showField('hilight-user', options.tag);
-  // Even in ARM mode, a stored USER assignment must differ from HiLight.
-  const conflict = Number($('hilight-user').value) + 39 === Number($('user').value);
-  setText('switch-conflict', options.tag && conflict ? 'Use different USER modes for HiLight and the recording switch.' : '');
-  showField('user', options.user || (options.tag && conflict));
+  const conflict = switchConflict(options), previous = $('switch-conflict').textContent;
+  // Dismiss only the same validation error after a correction or undo.
+  if (previous && previous !== conflict && $('result').textContent === previous) $('result').hidden = true;
+  setText('switch-conflict', conflict);
+  showField('user', options.user || !!conflict);
   $('action2-option').hidden = !options.action2;
   $('action2-auto-video').disabled = !options.action2 || current.action2_controls !== 1;
   $('action2-update').hidden = !options.action2 || current.action2_controls === 1;
@@ -501,7 +525,7 @@ function showInfo(value, populate) {
   renderControls();
 }
 async function closeConnection(sendExit = true) {
-  if (client && sendExit && !client.uncertain && (!viaTTL() || client.sequence > 0)) { try { await client.request(CMD.EXIT, undefined, 300, 1); } catch {} }
+  if (client && sendExit && !client.uncertain && !transport?.error && (!viaTTL() || client.sequence > 0)) { try { await client.request(CMD.EXIT, undefined, 300, 1); } catch {} }
   client = null; current = null;
   setCameraPanel(false);
   $('wiring').open = $('telemetry').open = false;
@@ -516,6 +540,10 @@ async function closeConnection(sendExit = true) {
   $('pair-code').hidden = true;
   $('device-status').textContent = viaTTL() ? 'USB–TTL disconnected.' : wifiPage ? 'Disconnected. The module may still be in Wi-Fi mode. Reconnect and select Exit Wi-Fi or power cycle the module.' : 'Disconnected. Power cycle the flight controller to restore normal control.';
   if (transport) { const closing = transport; transport = null; await closing.close(); }
+}
+function usbLost() {
+  result('USB disconnected. The last operation may be unconfirmed. Reconnect and refresh the device status.', 'error');
+  return closeConnection(false);
 }
 async function run(action, disconnectOnError = true) {
   if (busy) return;
@@ -536,6 +564,7 @@ async function run(action, disconnectOnError = true) {
     // failures closeConnection skips EXIT when the outcome is uncertain.
     if (disconnectOnError) await closeConnection();
   } finally {
+    if (transport?.error) await usbLost();
     busy = false; flashing = updating = false; renderControls();
     schedulePoll();
   }
@@ -594,6 +623,7 @@ async function connect() {
       throw error;
     }
     transport = new SerialTransport(port);
+    transport.onDisconnect = () => { if (!busy) run(usbLost); };
     // A direct adapter can change speed without Betaflight line coding.
     transport.dynamicBaud = viaTTL();
     transport.standardOnly = !viaTTL() && $('standard-ota').checked;
@@ -685,13 +715,31 @@ $('expert').addEventListener('change', () => {
 });
 $('direct').addEventListener('change', updateTransportLabel);
 $('uart').addEventListener('change', updateTransportLabel);
-$('disconnect').addEventListener('click', () => run(async () => {
-  await closeConnection();
-  result(viaTTL() ? 'USB–TTL disconnected. Power off before changing the wiring.' :
-    wifiPage ? 'Disconnected from this page. The module is still in Wi-Fi mode. Hold BOOT for 1.2 seconds and release to exit.' : 'Disconnected. Power cycle the flight controller to exit passthrough.');
-}));
-$('refresh').addEventListener('click', () => run(async () => { showInfo(await client.info()); result('Status refreshed. Your draft settings are unchanged.', 'success'); }));
-for (const id of ['camera', 'record-mode', 'auto-record', 'auto-stop', 'osd', 'hilight-user', 'user']) $(id).addEventListener('change', renderControls);
+$('disconnect').addEventListener('click', () => {
+  const drafts = [];
+  if (policy().changed) drafts.push('Camera');
+  if (supportsDirection(current?.diagnostics) &&
+      Number($('uart-direction').value) !== current.diagnostics.saved_uart_direction) drafts.push('UART');
+  if (recordingChanged()) drafts.push('Recording');
+  if (layoutChanges().changed) drafts.push('OSD');
+  if (drafts.length && !confirm('Disconnect and discard unsaved changes in ' + drafts.join(', ') + '?')) return;
+  return run(async () => {
+    await closeConnection();
+    result(viaTTL() ? 'USB–TTL disconnected. Power off before changing the wiring.' :
+      wifiPage ? 'Disconnected from this page. The module is still in Wi-Fi mode. Hold BOOT for 1.2 seconds and release to exit.' : 'Disconnected. Power cycle the flight controller to exit passthrough.');
+  });
+});
+$('refresh').addEventListener('click', () => {
+  // run() waits for any in-flight poll, which already refreshes the same fields.
+  const polling = !!reading;
+  return run(async () => {
+    if (!polling) showInfo(await client.info());
+    result('Status refreshed. Your draft settings are unchanged.', 'success');
+  });
+});
+for (const id of ['camera', 'uart-direction', 'record-mode', 'auto-record', 'auto-stop', 'osd', 'hilight-user', 'user']) {
+  $(id).addEventListener('change', () => { hideSuccess(); renderControls(); });
+}
 $('test-recording').addEventListener('click', () => {
   const start = !current.recording;
   $('result').hidden = true;
@@ -713,7 +761,6 @@ $('save-camera').addEventListener('click', () => runWhenIdle(async () => {
   const camera = Number($('camera').value); await client.request(CMD.CAMERA, Uint8Array.of(camera));
   showInfo(await client.reboot({ camera }), 'camera'); result('Camera selection saved and verified after restart.', 'success');
 }));
-$('uart-direction').addEventListener('change', renderControls);
 $('save-uart').addEventListener('click', () => {
   const direction = Number($('uart-direction').value);
   if (direction && !confirm('Use ' + directions[direction] + ' UART direction at next startup? Check the wiring first. An incorrect choice can stop USB passthrough. Use module Wi-Fi to restore Auto.')) return;
@@ -743,18 +790,21 @@ function recordingDraft() {
   if (current.osd_layout_version !== 1) changes.osd_lines = Number($('osd').value);
   return changes;
 }
+function recordingChanged() {
+  if (current?.settings_raw === undefined) return false;
+  const saved = {...savedSettings(current), ...(current.control_raw === undefined ? {} : savedControl(current))};
+  return Object.entries(recordingDraft()).some(([key, value]) => saved[key] !== value);
+}
 function renderDraft() {
-  const available = current?.settings_raw !== undefined;
-  const saved = available && {...savedSettings(current), ...(current.control_raw === undefined ? {} : savedControl(current))};
-  const changed = available && Object.entries(recordingDraft()).some(([key, value]) => saved[key] !== value);
-  const restart = available && (current.settings_raw !== (current.saved_settings_raw ?? current.settings_raw) ||
+  const changed = recordingChanged();
+  const restart = current?.settings_raw !== undefined && (current.settings_raw !== (current.saved_settings_raw ?? current.settings_raw) ||
     current.tx !== (current.saved_tx ?? current.tx) ||
     current.control_raw !== (current.saved_control_raw ?? current.control_raw));
   setText('draft-status', changed ? 'Unsaved changes' : restart ? 'Restart to apply saved settings' : '');
   $('undo-settings').hidden = !changed;
   $('save-settings').disabled = !!busy || !!current?.camera_busy || (!changed && !restart);
 }
-$('settings-controls').addEventListener('input', renderDraft);
+$('settings-controls').addEventListener('input', () => { hideSuccess(); renderDraft(); });
 $('undo-settings').addEventListener('click', () => showInfo(current, 'settings'));
 $('save-settings').addEventListener('click', () => {
   // Disabled fieldsets skip native validation, so check before run() locks them.
@@ -766,11 +816,9 @@ $('save-settings').addEventListener('click', () => {
       return;
     }
   }
+  const conflict = switchConflict(policy());
+  if (conflict) return result(conflict, 'error');
   const changes = recordingDraft();
-  const tag = changes.hilight_user ?? savedSettings(current).hilight_user;
-  if (tag + 39 === changes.user_mode_id) {
-    return result('Use different USER modes for HiLight and the recording switch. USER' + tag + ' is reserved for GoPro HiLight.', 'error');
-  }
   return runWhenIdle(async () => {
     showInfo(await client.setSettings(changes), 'settings');
     result('Settings saved and verified after restart.', 'success');
@@ -855,6 +903,7 @@ async function pairCamera() {
 }
 $('save-layout').addEventListener('click', () => {
   renderLayout();
+  if ($('save-layout').disabled) return;
   for (const input of layoutInputs) if (!input.reportValidity()) return;
   return runWhenIdle(async () => {
     const count = current.settings_raw === undefined ? undefined : Number($('osd').value);
@@ -864,7 +913,7 @@ $('save-layout').addEventListener('click', () => {
 });
 $('reset-layout').addEventListener('click', () => {
   for (const field of layoutInputs) field.value = '';
-  renderLayout();
+  editLayout();
 });
 $('reset-confirm').addEventListener('change', renderControls);
 $('reset-scope').addEventListener('change', () => { $('reset-confirm').checked = false; renderControls(); });
@@ -966,10 +1015,7 @@ $('export-diagnostics').addEventListener('click', () => {
 });
 window.addEventListener('beforeunload', event => { if (busy || client) { event.preventDefault(); event.returnValue = ''; } });
 if ('serial' in navigator) navigator.serial.addEventListener('disconnect', event => {
-  if (transport && (event.target === transport.port || event.port === transport.port)) {
-    result('USB disconnected. The last operation may be unconfirmed. Reconnect and refresh the device status.', 'error');
-    if (!busy) run(() => closeConnection(false));
-  }
+  if (transport?.port && (event.target === transport.port || event.port === transport.port)) transport.disconnected();
 });
 document.addEventListener('visibilitychange', () => { if (document.hidden && busy) log('This tab is in the background. Return to it to avoid communication delays.'); });
 $('support').textContent = wifiPage ? 'Local Wi-Fi page · No internet access required. Keep this tab in the foreground during updates.' :

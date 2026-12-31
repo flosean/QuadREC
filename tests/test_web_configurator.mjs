@@ -639,6 +639,141 @@ test('local HTTP SHA-256 fallback matches independent native hashes at padding a
   } finally { Object.defineProperty(globalThis, 'crypto', original); }
   assert.throws(() => sha256Fallback(new Uint8Array(0x410001)));
 });
+function wifiClock(t) {
+  let now = 0;
+  t.mock.method(performance, 'now', () => now);
+  t.mock.method(globalThis, 'setTimeout', (callback, delay) => {
+    now += delay;
+    queueMicrotask(callback);
+  });
+  return () => now;
+}
+test('HTTP session conflict returns immediately and never sends an EXIT for the disputed session', async t => {
+  const elapsed = wifiClock(t), posts = [];
+  const client = new Client(new HttpTransport(async (url, options) => {
+    if (url === '/session') return Response.json({token: 'a'.repeat(32)});
+    posts.push(options.body);
+    return new Response('Session unavailable', {status: 409});
+  }));
+  await assert.rejects(client.info(true), /Wi-Fi session.*30 seconds/);
+  assert.equal(elapsed(), 0);
+  assert.equal(client.sequence, 0);
+  assert.equal(client.uncertain, true);
+  await assert.rejects(client.request(CMD.EXIT), /outcome is unknown/);
+  assert.equal(posts.length, 1);
+});
+test('HTTP renews a rejected token just once, within the same timeout and without waiting for serial data', async t => {
+  const elapsed = wifiClock(t);
+  for (const denyAgain of [false, true]) {
+    const posts = [], tokens = [], signals = [];
+    const client = new Client(new HttpTransport(async (url, options) => {
+      signals.push(options.signal);
+      if (url === '/session') return Response.json({token: (posts.length ? 'b' : 'a').repeat(32)});
+      posts.push(options.body);
+      tokens.push(options.headers['X-RotorREC']);
+      if (denyAgain || posts.length === 1) return new Response('', {status: 403});
+      return new Response(encode(CMD.INFO | 128, client.session, 0, u32(0)));
+    }));
+    if (denyAgain) await assert.rejects(client.request(CMD.INFO), /Wi-Fi.*rejected/);
+    else await client.request(CMD.INFO);
+    assert.deepEqual(tokens, ['a'.repeat(32), 'b'.repeat(32)]);
+    assert.deepEqual(posts[0], posts[1]);
+    assert.equal(new Set(signals).size, 1);
+    assert.equal(elapsed(), 0);
+    assert.equal(client.sequence, denyAgain ? 0 : 1);
+  }
+});
+test('HTTP persistent rejection stops boot verification after one token refresh', async t => {
+  const elapsed = wifiClock(t);
+  let posts = 0;
+  const client = new Client(new HttpTransport(async url => {
+    if (url === '/session') return Response.json({token: 'a'.repeat(32)});
+    posts++;
+    return new Response('', {status: 403});
+  }));
+  await assert.rejects(client.waitForBoot(), /Wi-Fi.*rejected/);
+  assert.equal(posts, 2);
+  assert.equal(elapsed(), 0);
+});
+test('HTTP session lost during boot verification checks the next image for rollback', async t => {
+  wifiClock(t);
+  const probes = [];
+  const client = new Client(new HttpTransport(async (url, options) => {
+    if (url === '/session') return Response.json({token: 'a'.repeat(32)});
+    const {command, session, sequence} = new Parser().feed(options.body)[0];
+    probes.push({command, session});
+    if (command === CMD.INFO) return new Response('', {status: 409});
+    const pending = probes.length === 1;
+    const info = {product: 'RotorREC', protocol: 1, board: 'rotorrec_esp32c3',
+      pending_verify: Number(pending), elf_sha256: pending ? 'new' : 'old'};
+    return new Response(encode(command | 128, session, sequence, join(u32(0), text.encode(JSON.stringify(info)))));
+  }));
+  await assert.rejects(client.waitForBoot({elf_sha256: 'new'}), /elf_sha256/);
+  assert.deepEqual(probes.map(p => p.command), [CMD.HELLO, CMD.INFO, CMD.HELLO]);
+  assert.notEqual(probes[0].session, probes[2].session);
+});
+test('HTTP request timeouts consume one budget per attempt with no extra read or backoff', async t => {
+  const elapsed = wifiClock(t), budgets = [];
+  t.mock.method(AbortSignal, 'timeout', ms => { budgets.push(ms); return {ms}; });
+  const client = new Client(new HttpTransport(async (url, options) => {
+    if (url === '/session') return Response.json({token: 'a'.repeat(32)});
+    await new Promise(resolve => setTimeout(resolve, options.signal.ms));
+    throw new DOMException('Timeout', 'TimeoutError');
+  }));
+  await assert.rejects(client.request(CMD.INFO, undefined, 1250), /Wi-Fi.*unconfirmed/);
+  assert.deepEqual(budgets, [1250, 1250, 1250]);
+  assert.equal(elapsed(), 3750);
+});
+test('HTTP retries transient failures with a pause and the identical packet, then leaves the outcome unknown', async t => {
+  const elapsed = wifiClock(t);
+  for (const status of [503, 0, 200]) {
+    const posts = [], times = [];
+    const client = new Client(new HttpTransport(async (url, options) => {
+      if (url === '/session') return Response.json({token: 'a'.repeat(32)});
+      posts.push(options.body); times.push(elapsed());
+      if (!status) throw new TypeError('network unavailable');
+      return new Response('No complete packet', {status});
+    }));
+    await assert.rejects(client.request(CMD.SETTINGS, u32(0x01000050)), /Wi-Fi.*unconfirmed/);
+    assert.equal(posts.length, 3);
+    assert.deepEqual(posts[0], posts[1]); assert.deepEqual(posts[1], posts[2]);
+    assert.ok(times[0] < times[1] && times[1] < times[2]);
+    assert.ok(elapsed() - times[0] < 2000);
+    assert.equal(client.sequence, 0);
+    assert.equal(client.uncertain, true);
+  }
+});
+test('HTTP lost END waits across a session conflict and restart, verifying with a fresh HELLO only', async t => {
+  const elapsed = wifiClock(t), peripheral = new Peripheral(), app = image(), metadata = await imageMetadata(app);
+  const ends = [], probes = [], commands = [];
+  peripheral.dropData = false;
+  const client = new Client(new HttpTransport(async (url, options) => {
+    if (url === '/session') return Response.json({token: 'a'.repeat(32)});
+    const packet = new Parser().feed(options.body)[0];
+    commands.push(packet.command);
+    if (packet.command === CMD.HELLO) {
+      probes.push({time: elapsed(), wire: options.body});
+      if (probes.length === 1) return new Response('', {status: 409});
+      if (probes.length === 2) return new Response('', {status: 503});
+      peripheral.version = metadata.version; peripheral.elf = metadata.elf_sha256;
+    }
+    await peripheral.write(options.body);
+    const response = peripheral.queue.shift();
+    if (packet.command === CMD.END) {
+      ends.push(options.body);
+      throw new TypeError('lost after commit');
+    }
+    return new Response(response);
+  }));
+  assert.equal((await client.update({metadata, image: app})).elf_sha256, metadata.elf_sha256);
+  assert.equal(ends.length, 3);
+  assert.deepEqual(ends[0], ends[1]); assert.deepEqual(ends[1], ends[2]);
+  assert.ok(!commands.includes(CMD.ABORT) && !commands.includes(CMD.REBOOT));
+  assert.equal(probes.length, 3);
+  assert.ok(probes[0].time < probes[1].time && probes[1].time < probes[2].time);
+  assert.deepEqual(probes[0].wire, probes[2].wire);
+  assert.notEqual(new Parser().feed(ends[0])[0].session, new Parser().feed(probes[0].wire)[0].session);
+});
 test('HTTP update handles lost responses, token renewal, fingerprint verification and cancellation', async () => {
   for (const cancel of [false, true]) {
     const peripheral = new Peripheral(); let token = 'a'.repeat(32), sessions = 0, denied = 0;
@@ -708,6 +843,80 @@ test('pending-image crash requires a fresh HELLO and detects rollback', async ()
     assert.equal(hello, true); assert.notEqual(client.session, pendingSession); return { pending_verify: 0, elf_sha256: 'old' };
   };
   await assert.rejects(client.waitForBoot({ elf_sha256: 'new' }), /elf_sha256/); assert.deepEqual(calls, [true, false, true]);
+});
+test('Web Serial reports an idle reader failure after a rate change, never a requested close', async () => {
+  let controller, lost = 0;
+  const port = {
+    async open() {
+      this.readable = new ReadableStream({start(c) { controller = c; }});
+      this.writable = new WritableStream();
+    },
+    async setSignals() {}, async close() {},
+  };
+  const serial = new SerialTransport(port);
+  serial.onDisconnect = () => lost++;
+  await serial.open();
+  await serial.reopen(921600);
+  assert.equal(lost, 0);
+  controller.error(new Error('device gone'));
+  await serial.pump;
+  assert.equal(lost, 1);
+  await assert.rejects(serial.read(), /device gone/);
+  await serial.close();
+  assert.equal(lost, 1);
+});
+test('USB disconnect stops I/O even if native reader cancellation stalls', async () => {
+  const canceled = Promise.withResolvers();
+  const port = {
+    readable: new ReadableStream({ cancel() { return canceled.promise; } }),
+    writable: new WritableStream(),
+    async open() {}, async setSignals() {}, async close() {},
+  };
+  const serial = new SerialTransport(port);
+  await serial.open();
+  const read = serial.read(5000);
+  serial.disconnected();
+  assert.equal((await read).length, 0);
+  await assert.rejects(serial.write(u32(0)), /USB disconnected/);
+  const cleanup = serial.close();
+  try {
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(port.readable.locked, false);
+    assert.equal(port.writable.locked, false);
+  } finally {
+    canceled.resolve(); await cleanup;
+  }
+});
+test('a stalled Web Serial write cannot block cleanup or be mistaken for a lost reply', async t => {
+  const stalled = Promise.withResolvers();
+  const portClosed = Promise.withResolvers();
+  let writes = 0, closes = 0;
+  const port = {
+    readable: new ReadableStream(),
+    writable: new WritableStream({write() { writes++; return stalled.promise; }}),
+    async open() {}, async setSignals() {},
+    close() { closes++; return portClosed.promise; },
+  };
+  const serial = new SerialTransport(port);
+  await serial.open();
+  t.mock.timers.enable({apis: ['setTimeout']});
+  const writing = serial.write(u32(0));
+  t.mock.timers.tick(3000);
+  await assert.rejects(writing, /Serial write timed out/);
+  const cleanup = serial.close();
+  try {
+    // A native write can hold both abort() and port.close() pending indefinitely.
+    const done = await Promise.race([cleanup.then(() => true), new Promise(resolve => setImmediate(() => resolve(false)))]);
+    assert.ok(done, 'cleanup waited for the stalled writer');
+    assert.equal(port.readable.locked, false);
+    assert.equal(port.writable.locked, false);
+    assert.equal(closes, 1);
+    assert.equal(serial.error instanceof TimeoutError, false);
+    await assert.rejects(new Client(serial).requestReboot(), /Serial write timed out/);
+    assert.equal(writes, 1);
+  } finally {
+    stalled.resolve(); portClosed.resolve(); await cleanup;
+  }
 });
 test('Web Serial reader timeout leaves one pump, releases locks on close', async () => {
   let controller, closed = false;

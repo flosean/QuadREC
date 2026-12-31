@@ -54,6 +54,10 @@ export function unpackPosition(raw, profile) {
   return {x: (raw & 31) | ((raw & 1024) >> 5), y: (raw >> 5) & 31, enabled: !!(raw & (1 << (10 + profile)))};
 }
 export function packPosition(previous, row, profile, canvas) {
+  // An untouched hidden message may have a legacy position near the right edge.
+  // Keep its raw value, including any visibility bits for other profiles.
+  const old = unpackPosition(previous, profile);
+  if (!old.enabled && row.enabled === false && row.x === old.x && row.y === old.y) return previous;
   if (!Number.isInteger(row.x) || !Number.isInteger(row.y) || row.x < 0 || row.x + 16 > canvas.cols ||
       row.y < 0 || row.y >= canvas.rows || typeof row.enabled !== 'boolean') throw new Error('Each line must fit within the OSD canvas and have room for 16 characters.');
   const flag = 1 << (10 + profile);

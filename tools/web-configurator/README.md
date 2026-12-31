@@ -1,6 +1,6 @@
 # QuadREC Configurator
 
-Open the [configurator](https://flosean.github.io/QuadREC/) in desktop Chrome or Edge. For offline use, extract the [Flight 2.0.3 desktop ZIP](https://github.com/flosean/QuadREC/releases/download/v2.0.3/QuadREC-2.0.3-configurator.zip) and open `index.html`. Keep `bf-setup.html` beside it. The desktop ZIP cannot be flashed to a module.
+Open the [configurator](https://flosean.github.io/QuadREC/) in desktop Chrome or Edge. For offline use, extract the [Flight 2.0.4 desktop ZIP](https://github.com/flosean/QuadREC/releases/download/v2.0.4/QuadREC-2.0.4-configurator.zip) and open `index.html`. Keep `bf-setup.html` beside it. The desktop ZIP cannot be flashed to a module.
 
 | Task | Connection |
 | --- | --- |
@@ -21,7 +21,7 @@ On the Device page, select **Expert mode** at the bottom left to work without th
 
 Connect board TX to adapter RX and board RX to adapter TX. The setup column assumes default UART direction. Download pins are fixed.
 
-- **Running QuadREC** — Start with BOOT released. Choose **Connect to board** and select the adapter. The hosted configurator opens at 115200 baud. Updates in **Tools** use compression and test 921600 baud on compatible firmware. If the speed probe times out, the configurator checks communication at 115200 before writing. After restart it verifies the firmware at 115200. The 2.0.3 desktop ZIP supports the same transfer mode.
+- **Running QuadREC** — Start with BOOT released. Choose **Connect to board** and select the adapter. The hosted configurator opens at 115200 baud. Updates in **Tools** use compression and test 921600 baud on compatible firmware. If the speed probe times out, the configurator checks communication at 115200 before writing. After restart it verifies the firmware at 115200. The 2.0.4 desktop ZIP supports the same transfer mode.
 - **Blank board or recovery** — On the hosted site, choose **Flash blank board**. Select the physical model and adapter. Keep the adapter plugged in. Hold BOOT while resetting or powering up the board, then release BOOT. Check the label before confirming installation. Both C3 boards report the same chip and capacity. After verification, turn off power, switch to the setup pins and start with BOOT released.
 
 The installer connects at 115200 baud and tests 921600 before writing. If the speed test fails, it returns to 115200. Repeat the BOOT sequence if prompted. The progress bar shows compressed transfer speed and estimated transfer time. Wait for verification to finish. If a fast write fails, choose **Retry at 115200 baud** and confirm again. For another board, check the model and choose **Use same adapter**.
@@ -42,7 +42,7 @@ Remove the propellers, disarm the FC and wait for the camera to finish saving. E
 
 If the same FC is still powered and forwarding the same UART, select **Already in passthrough mode**. Clear it after a power cycle. If a command timed out, wait 30 seconds for the session to expire, reconnect and check the result before repeating it.
 
-Switching pages and **Refresh status** preserve drafts. Reconnecting, resetting or installing firmware reloads all fields. If pairing reports a storage error, restart and verify which camera reconnects.
+Switching pages and **Refresh status** preserve drafts. **Disconnect** lists unsaved sections so you can cancel and save them first. Reconnecting, resetting or installing firmware reloads all fields. After an unexpected USB loss, reconnect and read the device before retrying any unconfirmed action. If pairing reports a storage error, restart and verify which camera reconnects.
 
 ## Set recording controls and OSD text
 
@@ -50,7 +50,7 @@ To test the camera over FC USB or USB–TTL, open **Recording**. Select **Start 
 
 The test uses the running camera settings. It leaves drafts untouched and skips the radio trigger and stop delay. **Undo changes** restores the saved Recording fields. After setup, power-cycle the FC and test the radio and OSD separately.
 
-In **Recording**, select USER switch, ARM, Button, Combi or Off. Match the USER range in Betaflight when required. ARM and Combi allow independent start and stop settings and a 0–30 second stop delay. Choose **Save settings and restart**. See [recording modes](../../docs/camera-settings.md#recording-modes).
+In **Recording**, select USER switch, ARM, Button, Combi or Off. Match the USER range in Betaflight when required. A saved GoPro HiLight assignment reserves its USER even after changing cameras. Choose a different recording USER or change the assignment with GoPro selected. ARM and Combi allow independent start and stop settings and a 0–30 second stop delay. Choose **Save settings and restart**. See [recording modes](../../docs/camera-settings.md#recording-modes).
 
 In **Recording → Camera link**, choose **Bluetooth transmit power** on Flight 2.0.2 or later. Medium (+9 dBm) keeps the previous default. Low (+3 dBm) and High (+15 dBm) change the module’s Bluetooth output. Save and restart to apply.
 
@@ -71,7 +71,7 @@ Connect over USB before restarting. Check **Device** for the last switch observa
 
 In **OSD**, choose two or four lines. **Preview example** uses simulated readings. Each line fits 16 characters. Leave a template blank for its built-in layout. Keep `{state}` visible so normal status changes are easy to spot. Warnings and stop countdowns can take over line 1.
 
-**Replace line** loads a preset. **Insert at cursor** adds a field. Switching to two lines retains the other drafts. **Load defaults** clears all four. Choose **Save layout and restart**, then [position the matching messages](#position-the-betaflight-osd) in Betaflight. See [fields and warnings](../../docs/camera-settings.md#templates-and-warnings).
+**Replace line** loads a preset. **Insert at cursor** adds a field. Switching to two lines retains the other drafts. **Load defaults** clears all four. **Save layout and restart** is available when the layout has changes or a saved layout still needs a restart. After saving, [position the matching messages](#position-the-betaflight-osd) in Betaflight. See [fields and warnings](../../docs/camera-settings.md#templates-and-warnings).
 
 ## Module UART direction
 
@@ -84,14 +84,14 @@ Keep **Device → Module → Wiring guide** on **Auto** unless cold-start detect
 3. Join the displayed `QuadREC-` hotspot. Stay connected without internet and open [the module page](http://192.168.4.1/). Select **Connect over Wi-Fi**. One client can connect at a time.
 4. Save settings, edit the OSD or install a local update ZIP. Wait for verification. Choose **Exit Wi-Fi** or hold BOOT for 1.2 seconds and release when idle. Power-cycle the FC if you used USB passthrough.
 
-**Wi-Fi suspends Bluetooth and FC communication, including ARM monitoring.** Keep the arm switch off. Closing the page leaves the hotspot running. The module exits after 10 idle minutes with no active job.
+**Wi-Fi suspends Bluetooth and FC communication, including ARM monitoring.** Keep the arm switch off. Closing the page leaves the hotspot running. If the session is in use, close other setup pages and allow up to 30 seconds for the previous session to expire before reconnecting. The module exits after 10 idle minutes with no active job.
 
 ## Update the module
 
 Save any drafts and keep power connected through verification. Use the package for the detected board.
 
 - **Online** — Connect through FC USB and open **Tools → Update QuadREC firmware**. Check the board and version, then select **Update to v…** when available.
-- **QuadREC Mini C3** — For the matching published build, choose **Reinstall v2.0.3**. The 2.0.3 release lists the Mini C3 update as `QuadREC-2.0.3-mini-c3-update.zip`. Older configurators show “Mini R5 (R4 ID)”.
+- **QuadREC Mini C3** — For the matching published build, choose **Reinstall v2.0.4**. The 2.0.4 release lists the Mini C3 update as `QuadREC-2.0.4-mini-c3-update.zip`. Older configurators show “Mini R5 (R4 ID)”.
 - **Local ZIP** — Verify the [update package](../../docs/build-and-flash.md#release-packages) against `SHA256SUMS.txt`. Keep it zipped. Select **Install local update** online or **Start update** in the offline or Wi-Fi configurator.
 
 Leave Betaflight MSP at **115200**. The web configurator compresses USB transfers and switches to 921600 baud when supported. For a fixed-speed uncompressed transfer, enable **Use standard USB updates** under **Wiring and reconnection help** (**First installation or reconnecting?** offline) before connecting.

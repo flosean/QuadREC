@@ -53,6 +53,8 @@ Use a bench setup with propellers removed. Record the board, camera firmware, FC
 | Turn on Expert mode with the FC disconnected and QuadREC running | UART1–10 disappear. The adapter opens at 115200 without CLI commands. Verify a saved setting and a matching update after restart. |
 | Cancel a direct USB–TTL connection while it retries | Progress stops and the adapter can be selected again. |
 | Request a setting change during a status refresh | The action waits for the read to finish. Check the saved value after reconnecting. |
+| Choose Refresh status during an automatic read | One read completes, the latest readings appear and drafts stay intact. A later refresh reads the device again. |
+| Reopen the hotspot page while another session is active | A session conflict explains the Wi-Fi wait. Close the old page, allow the session to expire and reconnect. |
 | Connect a recognized prerelease with a matching stable update in the hosted catalog | Check that the stable update is offered for the correct board. |
 | Choose Flash blank board and select the printed model | Download pins match the model. A wrong chip or flash size blocks installation. Cancel releases the adapter without writing flash. |
 | Install on each spare board and restart on the setup pins | Confirm four verified writes, then check the reported model and version through the direct connection. Test C3-Zero and QuadREC Mini C3 separately. |
@@ -60,9 +62,13 @@ Use a bench setup with propellers removed. Record the board, camera firmware, FC
 | Choose Undo changes in Recording | The saved USER assignment returns. The OSD draft stays intact. |
 | Open Recording over Wi-Fi or with older firmware | The test button is disabled with an explanation. |
 | Edit settings, change pages and refresh status | Unsaved drafts survive. Saving one section leaves unrelated drafts alone. |
+| Edit Recording and OSD, then choose Disconnect and cancel | Both drafts and the connection remain. Revert the edits and check that Disconnect no longer prompts. |
+| Reserve USER2 for GoPro HiLight, switch to Action 2 and choose USER2 for recording | The conflict appears before saving. Choose another USER to clear it. |
 | Change the camera protocol | Only applicable controls appear after restart. Link Pause explains why pairing is blocked. |
 | Pick one of two cameras, then cancel or deny pairing | The saved camera remains selected. A failed save is reported. Verify the target again after a cold boot. |
 | Edit an OSD template | Preview labels simulated data, clips to 16 characters and reports unavailable fields. Compare live rendering on a camera. |
+| Save an OSD edit, then edit and revert the same field | The success message clears on edit. Once the active and saved values match the form, saving is disabled. |
+| Disconnect USB with an idle Betaflight preview open | The old status and confirmation clear. Apply stays disabled until a fresh read, changed preview and confirmation. |
 | Preview unchanged Betaflight positions | No FC write or EEPROM save. A changed layout requires explicit approval and readback. |
 | Lose USB or leave Wi-Fi during an operation | A pending request cannot appear successful without readback. Reconnect and verify before retrying. |
 | Open the offline ZIP or the module hotspot without internet | The local interface loads. Betaflight AUX and OSD setup stays on desktop USB. |

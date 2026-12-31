@@ -1,4 +1,4 @@
-# Set up and use QuadREC Flight 2.0.3
+# Set up and use QuadREC Flight 2.0.4
 
 Remove the propellers. Keep the flight controller (FC) disarmed and the camera in view. Start with a charged camera in video mode. Record a short clip on the camera itself to check storage and playback.
 

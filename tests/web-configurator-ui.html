@@ -270,6 +270,17 @@ try {
   check($('battery').textContent === '74 %' && stableNodes.slice(0, 4).every((id, i) => $(id).firstChild === originalNodes[i]),
     'battery change leaves unrelated labels and history intact');
   state.battery = 75;
+  const beforeRefresh = requests.length;
+  const pendingRefresh = backgroundPoll();
+  await click('refresh');
+  await pendingRefresh;
+  check(requests.slice(beforeRefresh).join() === [CMD.INFO, CMD.TELEMETRY, CMD.OSD_LAYOUT].join() &&
+    $('battery').textContent === '75 %' && $('user').value === '42' && $('result').textContent.includes('Status refreshed'),
+    'manual refresh shares an in-flight read, displays fresh values and preserves drafts');
+  const afterRefresh = requests.length;
+  await click('refresh');
+  check(requests.slice(afterRefresh).join() === [CMD.INFO, CMD.TELEMETRY, CMD.OSD_LAYOUT].join(),
+    'a later manual refresh starts a new read');
   if (wifiTest) {
     $('test-recording').click();
     check(!testTargets.length && $('test-recording').disabled, 'Wi-Fi never sends recording requests');
@@ -400,7 +411,28 @@ try {
     'older firmware does not expose Action 2 controls or extended templates');
   check($('automatic').hidden && $('gopro-auto-wake').closest('label').hidden && $('hilight-user').closest('label').hidden,
     'USER mode and DJI hide irrelevant controls');
+  await navigate('layout');
+  const beforeUnchanged = requests.length;
+  await click('save-layout');
+  check($('save-layout').disabled && requests.length === beforeUnchanged, 'unchanged OSD sends no write or restart');
+  $('line-buttons').querySelector('[data-count="4"]').click();
+  check(!$('save-layout').disabled && $('layout-state').textContent.includes('Unsaved'), 'line count alone enables OSD save');
+  $('line-buttons').querySelector('[data-count="2"]').click();
+  check($('save-layout').disabled, 'reverting the line count clears the OSD draft');
+  await navigate('connection');
   $('layout-0').value = 'TEST'; $('led').value = '25';
+  $('uart-direction').value = '2'; $('uart-direction').dispatchEvent(new win.Event('change'));
+  $('camera').value = '3'; $('camera').dispatchEvent(new win.Event('change'));
+  const previousConfirm = win.confirm;
+  let prompt = '';
+  win.confirm = message => { prompt = message; return false; };
+  const beforeCancel = requests.length;
+  await click('disconnect');
+  check(['Recording', 'OSD', 'Camera', 'UART'].every(name => prompt.includes(name)) &&
+    requests.length === beforeCancel && !$('disconnect').disabled, 'cancel disconnect keeps all four drafts and session');
+  win.confirm = previousConfirm;
+  $('camera').value = '2'; $('camera').dispatchEvent(new win.Event('change'));
+  $('uart-direction').value = '0'; $('uart-direction').dispatchEvent(new win.Event('change'));
   check(!$('camera-section').hidden && $('gate').hidden, 'device shows camera after connection');
   await navigate('layout');
   $('layout-0').focus(); await backgroundPoll();
@@ -434,10 +466,16 @@ try {
     check($('osd-preview').textContent.startsWith(first + '\n'), 'example ' + key);
   }
   check(requests.length === beforeLayout, 'preview and field insertion send no commands');
-  $('layout-0').value = '{bad}'; await click('save-layout');
+  $('layout-0').value = '{bad}'; $('layout-0').dispatchEvent(new win.Event('input')); await click('save-layout');
   check(requests.length === beforeLayout && !$('disconnect').disabled && $('clip-hint').textContent.includes('Line 1'),
     'bad template shows the row and preserves the session without writing');
   await click('reset-layout');
+  check($('save-layout').disabled, 'loading defaults clears OSD edits when defaults are already saved');
+  state.osd_layout = ['OLD', '', '', '']; await backgroundPoll();
+  check(!$('save-layout').disabled && $('layout-state').textContent.includes('Restart to apply') &&
+    !$('layout-state').textContent.includes('Unsaved'), 'saved layout awaiting restart is distinct from an unsaved draft');
+  delete state.osd_layout; await backgroundPoll();
+  check($('save-layout').disabled, 'matching active and saved layouts no longer offer restart');
   await navigate('connection');
   state.osd_layout_version = 0; await click('refresh');
   await navigate('recording');
@@ -468,6 +506,9 @@ try {
   check(state.tx === 2 && $('ble-tx').value === '2', 'high power survives restart');
   check(state.settings_raw === 0x01080050 && $('action2-auto-video').checked && $('result').textContent.includes('verified after restart'),
     'Action 2 selection survives verified restart');
+  $('link-pause').click();
+  check($('result').hidden && !$('save-settings').disabled, 'editing Recording dismisses the previous success');
+  $('undo-settings').click();
   check(!$('camera-telemetry').textContent.match(/Battery temperature|Total capacity|Battery voltage/) && $('camera-telemetry').textContent.includes('0 mA'),
     'missing battery and capacity fields clear without hiding zero');
   extraTelemetry = {};
@@ -521,7 +562,9 @@ try {
     requests.slice(beforeCombinedSave).filter(cmd => cmd === CMD.REBOOT).length === 1 &&
     $('layout-state').textContent.includes('4 lines / Preview · 4 lines') &&
     $('user').value === '42' && $('led').value === '25', 'save count and templates with one restart and preserve unrelated drafts');
+  check($('save-layout').disabled && !$('result').hidden, 'saved OSD disables another restart');
   $('line-buttons').querySelector('[data-count="2"]').click();
+  check($('result').hidden && !$('save-layout').disabled, 'changing OSD line count dismisses the previous success');
   await navigate('recording');
   $('led').value = '25'; $('low-battery').value = '20';
   $('record-mode').value = '3'; $('record-mode').dispatchEvent(new win.Event('change'));
@@ -563,10 +606,33 @@ try {
   $('osd').value = '4'; $('osd').dispatchEvent(new win.Event('change'));
   $('layout-0').value = '{state}'; $('layout-1').value = '{voltage} {bat_temp} {current} {total}';
   $('layout-2').value = 'CAM {format}'; $('layout-3').value = '{preset} {tags} {eis}';
+  $('layout-3').dispatchEvent(new win.Event('input'));
   await click('save-layout');
   check(state.osd_layout[1] === '{voltage} {bat_temp} {current} {total}' && state.osd_layout[2] === 'CAM {format}' &&
     $('result').textContent.includes('verified after restart'), 'OSD templates save and verify after restart');
+  $('layout-0').value = 'TEST'; $('layout-0').dispatchEvent(new win.Event('input'));
+  check($('result').hidden && !$('save-layout').disabled, 'editing OSD text dismisses success and enables save');
+  $('preset-0').value = 'Status'; $('preset-0').dispatchEvent(new win.Event('change'));
+  check($('save-layout').disabled, 'reverting OSD text via a preset clears the draft');
   await navigate('connection');
+  $('camera').value = '2'; $('camera').dispatchEvent(new win.Event('change')); await click('save-camera');
+  await navigate('recording');
+  const beforeConflict = requests.length;
+  $('user').value = '41'; $('user').dispatchEvent(new win.Event('change'));
+  check($('hilight-user').disabled && $('switch-conflict').textContent.includes('USER2') &&
+    $('switch-conflict').textContent.includes('GoPro HiLight'), 'DJI shows the saved GoPro USER reservation before save');
+  for (const mode of ['1', '4']) {
+    $('record-mode').value = mode; $('record-mode').dispatchEvent(new win.Event('change'));
+    check(!$('user').closest('label').hidden && $('switch-conflict').textContent.includes('USER2'),
+      'a conflicting USER remains editable in mode ' + mode);
+  }
+  await click('save-settings');
+  check(requests.length === beforeConflict, 'hidden HiLight conflict never writes');
+  $('undo-settings').click();
+  check(!$('switch-conflict').textContent && $('result').hidden && $('user').value === '42', 'undo clears the saved HiLight conflict');
+  await navigate('connection');
+  $('camera').value = '3'; $('camera').dispatchEvent(new win.Event('change')); await click('save-camera');
+  check($('hilight-user').value === '2' && ((state.settings_raw >> 20) & 7) === 2, 'switching back preserves GoPro HiLight');
   if (wifiTest) check($('pair').disabled && $('uart').disabled, 'Wi-Fi disables BLE pairing and serial controls');
   else {
     const beforePair = requests.length;
@@ -663,6 +729,21 @@ try {
   await navigate('connection');
   $('direct').checked = true; await click('connect');
   if (!wifiTest) {
+    const beforeLoss = requests.length;
+    port.controller.error(new Error('idle USB stream closed'));
+    await until(() => !$('connect').disabled);
+    check($('disconnect').disabled && $('connection-badge').textContent === 'Offline' &&
+      $('result').classList.contains('error') && requests.length === beforeLoss,
+      'idle USB stream failure unlocks reconnect without requiring another poll or command');
+    $('direct').checked = true; await click('connect');
+    const beforeFile = requests.length;
+    const checkingFile = selectFile(file);
+    port.controller.error(new Error('unplugged during local verification'));
+    await checkingFile;
+    check(!$('connect').disabled && $('flash').disabled && $('result').classList.contains('error') &&
+      $('result').textContent.includes('USB disconnected') && $('package-info').textContent.includes('verified') &&
+      requests.length === beforeFile, 'ZIP verification cannot hide a disconnect or start an update');
+    $('direct').checked = true; await click('connect');
     port.controller.error(new Error('simulated USB removal'));
     await click('refresh'); check(!$('connect').disabled && $('flash').disabled, 'USB read failure unlocks reconnect and disables device actions');
     check(!$('camera-telemetry').textContent && !$('camera-warnings').textContent && !$('preflight-status').textContent &&
@@ -699,8 +780,19 @@ try {
     await click('connect');
     check(!$('disconnect').disabled && !$('wifi-credentials').textContent && $('wifi-enter').disabled, 'a new session cannot reuse previous credentials');
   }
+  prompt = '';
+  win.confirm = message => { prompt = message; return false; };
   await click('disconnect');
-  check(requests.at(-1) === CMD.EXIT && !$('connect').disabled, 'disconnect sends EXIT and releases port');
+  check(!prompt && requests.at(-1) === CMD.EXIT && !$('connect').disabled, 'clean disconnect sends EXIT without a prompt');
+  $('direct').checked = true; await click('connect');
+  await navigate('layout');
+  $('layout-0').value = 'DRAFT'; $('layout-0').dispatchEvent(new win.Event('input'));
+  await navigate('connection');
+  win.confirm = message => { prompt = message; return true; };
+  await click('disconnect');
+  check(prompt.includes('OSD') && !prompt.includes('Recording') && requests.at(-1) === CMD.EXIT &&
+    !$('connect').disabled, 'confirmed disconnect discards only the pending OSD draft');
+  win.confirm = previousConfirm;
   if (!wifiTest) {
     $('uart').value = '';
     $('standard-ota').checked = true; // The FC-only override must not leak into Expert mode.

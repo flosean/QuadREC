@@ -100,6 +100,24 @@ test('unchanged rows skip both OSD writes and EEPROM save', async () => {
   assert.deepEqual(await fc.apply(before, rows), before);
   assert.ok(!fc.calls.some(c => [MSP.SET_OSD, MSP.SAVE].includes(c.command)));
 });
+test('two-line placement preserves untouched hidden positions that lack 16 columns', async () => {
+  const fc = new Flight();
+  // X=38 on a 53-column canvas, hidden on profile 1 but visible on profile 2.
+  fc.positions[2] = 0xd406;
+  const before = await fc.read(), rows = before.positions.map(raw => unpackPosition(raw, before.profile));
+  rows[0] = {x: 1, y: 0, enabled: true};
+  rows[1] = {x: 1, y: 1, enabled: true};
+  for (const change of [{enabled: true}, {x: 39}, {y: 1}]) {
+    const edited = rows.slice();
+    edited[2] = {...rows[2], ...change};
+    await assert.rejects(fc.apply(before, edited), /16 characters/);
+  }
+  assert.ok(!fc.calls.some(c => [MSP.SET_OSD, MSP.SAVE].includes(c.command)));
+  const saved = await fc.apply(before, rows);
+  assert.deepEqual(fc.calls.filter(c => c.command === MSP.SET_OSD).map(c => c.payload[0]), [81, 82]);
+  assert.equal(saved.positions[2], 0xd406);
+  assert.deepEqual(saved.positions, fc.saved);
+});
 test('armed, failsafe, stale proposals and overlapping rows do not write', async () => {
   const rows = Array.from({length: 4}, (_, y) => ({x: 1, y, enabled: true}));
   for (const mode of ['armed', 'failsafe', 'rxFailsafe', 'stale', 'overlap']) {

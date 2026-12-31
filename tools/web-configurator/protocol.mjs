@@ -239,20 +239,49 @@ export class Client {
   async request(command, payload = new Uint8Array(), timeout = 5000, retries = 3) {
     if (this.uncertain) throw new Error('The previous command outcome is unknown. Disconnect, wait 30 seconds and reconnect.');
     const wire = encode(command, this.session, this.sequence, payload);
+    let problem;
     for (let attempt = 0; attempt < retries; attempt++) {
-      await this.port.write(wire); const deadline = performance.now() + timeout;
-      while (performance.now() < deadline) {
-        for (const packet of this.parser.feed(await this.port.read(Math.max(1, deadline - performance.now())))) {
+      // HTTP completes the exchange in write(). Serial can deliver multiple
+      // fragments after write() returns, so only that path needs a read loop.
+      const started = performance.now();
+      const response = await this.port.write(wire, timeout);
+      const deadline = performance.now() + timeout;
+      do {
+        const bytes = response ? response.bytes : await this.port.read(Math.max(1, deadline - performance.now()));
+        if (!bytes) break;
+        for (const packet of this.parser.feed(bytes)) {
           if (packet.command !== (command | 0x80) || packet.session !== this.session || packet.sequence !== this.sequence) continue;
-          if (packet.payload.length < 4) throw new Error('Incomplete device response.'); this.sequence++;
+          if (packet.payload.length < 4) {
+            if (response) break;
+            throw new Error('Incomplete device response.');
+          }
+          this.sequence++;
           const error = view(packet.payload).getUint32(0, true);
           if (error) throw Object.assign(new DeviceError(`The device rejected command ${command} (0x${error.toString(16)}). Check the device status and make sure the camera is idle.`), { code: error });
           return packet.payload.slice(4);
         }
-      }
+      } while (!response && performance.now() < deadline);
       this.parser = new Parser();
+      if (response) {
+        problem = response.error || 'Incomplete or mismatched Wi-Fi response.';
+        if (command !== CMD.HELLO) problem += ' The last operation is unconfirmed. Check the device after reconnecting.';
+        if (response.retry === false) {
+          if (command === CMD.END && attempt > 0) break; // A prior END may have committed.
+          this.uncertain = true;
+          throw new Error(problem);
+        }
+        // A session conflict ends this request immediately. Boot verification
+        // can still use its own timeout handler to start a fresh session.
+        const bootProbe = command === CMD.HELLO && retries === 1;
+        if (response.conflict && !bootProbe) break;
+        // Pace fast failures, but do not extend an expired fetch timeout.
+        const spacing = bootProbe ? Math.min(timeout, 1000) : 200 * (attempt + 1);
+        const delay = spacing - (performance.now() - started);
+        if ((bootProbe || attempt + 1 < retries) && delay > 0) await sleep(delay);
+      }
     }
     this.uncertain = true;
+    if (problem) throw new TimeoutError(problem);
     throw new TimeoutError('No response from the device. Check power and UART settings. The last operation is unconfirmed. Wait 30 seconds before refreshing the status.');
   }
   async requestJson(command, timeout, retries) {

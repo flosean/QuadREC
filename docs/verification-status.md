@@ -1,15 +1,21 @@
 # QuadREC Flight verification
 
-[Flight download checksums](https://github.com/flosean/QuadREC/releases/download/v2.0.3/SHA256SUMS.txt) · [Bench checklist](user-journey.md#7-hardware-acceptance-checklist) · [Remote verification](remote.md#software-verification)
+[Flight download checksums](https://github.com/flosean/QuadREC/releases/download/v2.0.4/SHA256SUMS.txt) · [Bench checklist](user-journey.md#7-hardware-acceptance-checklist) · [Remote verification](remote.md#software-verification)
 
 ## Open checks and decisions
 
 - **Bluetooth transmit power (Flight 2.0.2).** Mini R5, C3-Zero and C6 builds passed. Host tests cover the three requested levels, persistence and legacy writes. Chrome and Edge simulated USB and Wi-Fi checks passed. With props removed, disarmed and camera idle, save each level, power-cycle and check the selection and camera reconnection. Controller acceptance and radiated power remain unverified.
 
-- **Flight 2.0.3 hardware.** Use the [bench checklist](user-journey.md#7-hardware-acceptance-checklist) for each board and camera combination. Record [recovery](testing.md#updates-and-recovery) and [flight observations](testing.md#flight-observations) separately.
+- **Flight 2.0.4 hardware.** Use the [bench checklist](user-journey.md#7-hardware-acceptance-checklist) for each board and camera combination. Record [recovery](testing.md#updates-and-recovery) and [flight observations](testing.md#flight-observations) separately.
 - **Action 2 startup.** The cause of occasional first service discovery timeouts remains unconfirmed. Record the time from connection to standby separately from scan time. See the release observations below.
 - **Manual camera stop.** The [feedback logic](../components/quadrec_camera/camera/recording_feedback.c) cannot infer why recording stopped. The [host test](../tests/recording_feedback_test.c) expects `!REC STOPPED` to persist on the next idle report. Whether to clear it automatically after a manual stop remains undecided.
 - **Configurator 2.0.2.** Source changes cover stable updates for recognized prereleases (04a86a3), cancellable USB–TTL retries (f432f7c) and user actions during polling (7aa91cc). Confirm the deployed revision and repeat the [Configurator checks](testing.md#configurator) on hardware. The release results below cover the tagged build.
+
+## Flight 2.0.4
+
+- **Configurator stability.** 112 Node tests with the staged catalog and 9 release-selection tests passed. Chrome and Edge 159 each passed 191 simulated Web Serial checks, 143 Wi-Fi checks at 390 px and 34 Betaflight checks per MSP API (1.47–1.49). Each browser completed 2,100 accelerated status reads and 30 reconnects per transport. These runs cover draft handling, USB loss, stalled writes and interrupted saves. Physical recovery and extended operation remain open.
+  - **Simulated timing.** At 120 ms per Wi-Fi request, a refresh overlapping a poll used four requests instead of eight. Chrome median time fell from 1,005 to 498 ms (three runs each). An immediate HTTP 409 now ends connection setup after one POST. A 403 allows one immediate token renewal. A silent network can still consume three 5 s attempts.
+  - **Packaging.** Chrome loaded the staged site and offline pages. Mini C3, C3-Zero and C6-LCD builds matched their ELF fingerprints and contained all eight current Wi-Fi assets. The [physical checks](testing.md#configurator) remain open for each board and transport.
 
 ## Flight 2.0.3
 

@@ -70,13 +70,28 @@ function show(value) {
   drawCanvas();
   $('proposal').textContent = 'No changes to preview.'; controls();
 }
+const usbLost = 'USB disconnected. Reconnect and read the flight controller again.';
+async function disconnect(message) {
+  const closing = transport;
+  transport = setup = null;
+  clearSnapshot();
+  $('status').textContent = message;
+  controls();
+  await closing.close();
+}
+navigator.serial?.addEventListener('disconnect', event => {
+  if (transport && (event.target === transport.port || event.port === transport.port)) transport.disconnected();
+});
 async function run(action, onError) {
   if (busy) return; busy = true; controls();
-  try { await action(); } catch (error) {
+  try {
+    await action();
+    if (transport?.error) await disconnect(usbLost);
+  } catch (error) {
     clearSnapshot();
     $('status').textContent = !transport && error.name === 'NotFoundError' ? 'No port selected. Choose the flight controller USB port when ready.' : error.message;
     onError?.($('status').textContent);
-    if (!setup || setup.uncertain) {
+    if (!setup || setup.uncertain || transport?.error) {
       try { await transport?.close(); } catch {}
       transport = setup = null;
     }
@@ -84,7 +99,15 @@ async function run(action, onError) {
   finally { busy = false; controls(); }
 }
 async function connect() {
-  if (!transport) { transport = new SerialTransport(await navigator.serial.requestPort()); await transport.open(); setup = new FlightSetup(transport); }
+  if (transport) return;
+  const link = new SerialTransport(await navigator.serial.requestPort());
+  transport = link;
+  link.onDisconnect = () => {
+    // Active requests own their failure handling, including partial-write warnings.
+    if (link === transport && !busy) run(() => disconnect(usbLost));
+  };
+  await link.open();
+  setup = new FlightSetup(link);
 }
 $('read').onclick = () => run(async () => {
   await connect();
@@ -144,10 +167,7 @@ $('cancel-aux').onclick = () => {
   detection?.abort();
   auxStatus('Stopping detection…');
 };
-$('close').onclick = () => run(async () => {
-  await transport.close(); transport = setup = null; clearSnapshot();
-  $('status').textContent = 'Disconnected. If you saved changes, power-cycle the flight controller and check your goggles.';
-});
+$('close').onclick = () => run(() => disconnect('Disconnected. If you saved changes, power-cycle the flight controller and check your goggles.'));
 function placeLines(count) {
   for (let i = 0; i < count; i++) {
     $(`x-${i}`).value = snapshot.canvas.cols === 16 ? 0 : 1;
