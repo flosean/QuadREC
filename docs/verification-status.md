@@ -13,6 +13,7 @@
 
 ## Flight 2.0.3
 
+- Verified all seven archives and the checksum file against the published GitHub release. Rebuilding the site from the release metadata reproduced all 36 files from the tested site.
 - QuadREC Mini C3, C3-Zero and C6-LCD builds passed image, ELF, partition and embedded configurator checks. The Mini package retains the 2.0.2 application ID, layout and protocol. The R7 PCB still needs hardware validation.
 - Native tests, 47 manager tests, the manager GUI test, 9 release tests and 101 web tests passed with the staged catalog. Chrome and Edge passed simulated Web Serial and Wi-Fi checks, including rejection of the Mini package on C3-Zero. No new bench or flight results.
 
