@@ -13,6 +13,7 @@
 
 ## Flight 2.0.4
 
+- Verified all seven ZIPs and SHA256SUMS.txt against the published GitHub release. The release metadata reproduced all 36 staged site files. Native tests, 47 manager tests and the manager GUI test passed.
 - **Configurator stability.** 112 Node tests with the staged catalog and 9 release-selection tests passed. Chrome and Edge 159 each passed 191 simulated Web Serial checks, 143 Wi-Fi checks at 390 px and 34 Betaflight checks per MSP API (1.47–1.49). Each browser completed 2,100 accelerated status reads and 30 reconnects per transport. These runs cover draft handling, USB loss, stalled writes and interrupted saves. Physical recovery and extended operation remain open.
   - **Simulated timing.** At 120 ms per Wi-Fi request, a refresh overlapping a poll used four requests instead of eight. Chrome median time fell from 1,005 to 498 ms (three runs each). An immediate HTTP 409 now ends connection setup after one POST. A 403 allows one immediate token renewal. A silent network can still consume three 5 s attempts.
   - **Packaging.** Chrome loaded the staged site and offline pages. Mini C3, C3-Zero and C6-LCD builds matched their ELF fingerprints and contained all eight current Wi-Fi assets. The [physical checks](testing.md#configurator) remain open for each board and transport.
